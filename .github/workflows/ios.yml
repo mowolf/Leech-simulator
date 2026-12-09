@@ -1,0 +1,32 @@
+name: iOS build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify iOS 27 SDK
+        shell: bash
+        run: |
+          xcodebuild -version
+          SDK_VERSION=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          SDK_MAJOR=${SDK_VERSION%%.*}
+          if [ "$SDK_MAJOR" -lt 27 ]; then
+            echo "::error::iOS 27 SDK required. Select an Xcode 27 runner/toolchain when available. Installed SDK: $SDK_VERSION"
+            exit 1
+          fi
+      - name: Install project generator
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build unsigned simulator app
+        run: >-
+          xcodebuild -project LeechSimulator.xcodeproj
+          -scheme LeechSimulator -configuration Debug
+          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath build CODE_SIGNING_ALLOWED=NO build

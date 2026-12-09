@@ -1,0 +1,11 @@
+.DS_Store
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+LeechSimulator.xcodeproj/
+.env
+*.p12
+*.p8
+*.mobileprovision
+*.cer
