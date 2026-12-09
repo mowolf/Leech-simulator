@@ -1,5 +1,6 @@
 import SpriteKit
 import UIKit
+import LeechCore
 
 /// One touch owns one sucker until release. Physics drives the body between them.
 final class JungleScene: SKScene {
@@ -9,8 +10,9 @@ final class JungleScene: SKScene {
     private var fingers: [UITouch: Int] = [:]
     private var fingerGoals: [Int: CGPoint] = [:]
     private var targets: [SKShapeNode] = []
-    private var meals: [Int: Double] = [:]
-    private var blood = 0.0
+    private var ledger = MealLedger(hostCount: 3)
+    private var attachedHosts: [Int: Int] = [:]
+    private var hostMeters: [SKLabelNode] = []
     private var lastTime: TimeInterval = 0
     private var finished = false
     private let score = SKLabelNode(fontNamed: "AvenirNext-Heavy")
@@ -24,6 +26,7 @@ final class JungleScene: SKScene {
         backgroundColor = UIColor(red: 0.035, green: 0.13, blue: 0.13, alpha: 1)
         physicsWorld.gravity = CGVector(dx: 0, dy: -9.8)
         physicsBody = SKPhysicsBody(edgeLoopFrom: frame)
+        physicsBody?.categoryBitMask = 1
         worldAnchor.physicsBody = SKPhysicsBody(circleOfRadius: 1)
         worldAnchor.physicsBody?.categoryBitMask = 0
         worldAnchor.physicsBody?.collisionBitMask = 0
@@ -93,6 +96,7 @@ final class JungleScene: SKScene {
         ground.strokeColor = .systemMint
         ground.physicsBody = SKPhysicsBody(rectangleOf: CGSize(width: size.width, height: groundY - 90), center: CGPoint(x: size.width / 2, y: (groundY + 90) / 2))
         ground.physicsBody?.isDynamic = false
+        ground.physicsBody?.categoryBitMask = 1
         addChild(ground)
         let names = ["BUFFALO", "TOURIST", "JUNGLE GUIDE"]
         let faces = ["🐃", "🧑‍🦱", "🧑‍🌾"]
@@ -103,6 +107,7 @@ final class JungleScene: SKScene {
             target.strokeColor = UIColor.white.withAlphaComponent(0.4)
             target.physicsBody = SKPhysicsBody(rectangleOf: CGSize(width: 100, height: 125))
             target.physicsBody?.isDynamic = false
+            target.physicsBody?.categoryBitMask = 1
             target.zPosition = 2
             addChild(target)
             targets.append(target)
@@ -111,6 +116,14 @@ final class JungleScene: SKScene {
             face.position.y = 0
             target.addChild(face)
             label(names[i], at: CGPoint(x: target.position.x - 55, y: 300), size: 15, color: .systemMint)
+            let meter = SKLabelNode(fontNamed: "AvenirNext-Heavy")
+            meter.position = CGPoint(x: target.position.x, y: 275)
+            meter.fontSize = 16
+            meter.fontColor = .white
+            meter.zPosition = 10
+            meter.text = "0 / 100"
+            addChild(meter)
+            hostMeters.append(meter)
         }
     }
 
@@ -154,41 +167,55 @@ final class JungleScene: SKScene {
         }
     }
 
-    private func surfacePoint(near point: CGPoint) -> CGPoint? {
-        var candidates: [CGPoint] = []
-        if point.x >= 0 && point.x <= size.width && abs(point.y - (groundY + 18)) < 48 {
-            candidates.append(CGPoint(x: point.x, y: groundY + 18))
-        }
-        for target in targets {
-            let r = target.frame.insetBy(dx: -18, dy: -18)
-            let p = CGPoint(x: min(max(point.x, r.minX), r.maxX), y: min(max(point.y, r.minY), r.maxY))
-            if !r.contains(point) && distance(point, p) < 48 { candidates.append(p) }
-            if r.contains(point) {
-                let edges = [CGPoint(x: r.minX, y: point.y), CGPoint(x: r.maxX, y: point.y), CGPoint(x: point.x, y: r.maxY)]
-                if let edge = edges.min(by: { distance(point, $0) < distance(point, $1) }) { candidates.append(edge) }
-            }
-        }
-        return candidates.min(by: { distance(point, $0) < distance(point, $1) })
-    }
-
-    private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
+    private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { SuckerGeometry.distance(a, b) }
 
     private func attach(_ index: Int) {
-        guard let point = surfacePoint(near: segments[index].position),
-              let body = segments[index].physicsBody, let fixed = worldAnchor.physicsBody else { return }
-        segments[index].position = point
+        guard let hit = SuckerGeometry.attachment(near: segments[index].position,
+                  groundY: groundY, worldWidth: size.width, hosts: targets.map { $0.frame }),
+              let body = segments[index].physicsBody, let fixed = worldAnchor.physicsBody else {
+            segments[index].strokeColor = .systemPink
+            return
+        }
+        let other = index == 0 ? segments.count - 1 : 0
+        guard distance(hit.point, segments[other].position) <= 200 else { return }
+        segments[index].position = hit.point
         body.velocity = .zero
-        let joint = SKPhysicsJointFixed.joint(withBodyA: body, bodyB: fixed, anchor: point)
+        let joint = SKPhysicsJointFixed.joint(withBodyA: body, bodyB: fixed, anchor: hit.point)
         physicsWorld.add(joint)
         anchors[index] = joint
+        attachedHosts[index] = hit.host
         segments[index].strokeColor = .systemYellow
+        if hit.host != nil { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
+    }
+
+    /// Clear touch ownership on backgrounding/pause; UITouch instances must not survive interruptions.
+    func releaseFingers() {
+        let held = Array(fingers.values)
+        fingers.removeAll()
+        fingerGoals.removeAll()
+        for index in held { attach(index) }
+        lastTime = 0
+    }
+
+    private func restartRound() {
+        physicsWorld.removeAllJoints()
+        removeAllChildren()
+        segments.removeAll()
+        anchors.removeAll()
+        attachedHosts.removeAll()
+        fingers.removeAll()
+        fingerGoals.removeAll()
+        targets.removeAll()
+        hostMeters.removeAll()
+        ledger = MealLedger(hostCount: 3)
+        lastTime = 0
+        finished = false
+        if let view { didMove(to: view) }
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if finished {
-            let next = JungleScene(size: size)
-            next.scaleMode = scaleMode
-            view?.presentScene(next, transition: .fade(withDuration: 0.3))
+            restartRound()
             return
         }
         for touch in touches {
@@ -199,6 +226,7 @@ final class JungleScene: SKScene {
             fingers[touch] = index
             fingerGoals[index] = segments[index].position
             if let joint = anchors.removeValue(forKey: index) { physicsWorld.remove(joint) }
+            attachedHosts.removeValue(forKey: index)
             segments[index].strokeColor = .white
         }
     }
@@ -238,20 +266,25 @@ final class JungleScene: SKScene {
         lastTime = currentTime
         guard !finished, !segments.isEmpty else { return }
         steerFingers()
+        let feedingHosts = Set(attachedHosts.values)
+        ledger.feed(hosts: feedingHosts, deltaTime: dt)
         for (i, target) in targets.enumerated() {
-            let feeding = anchors.keys.contains { target.frame.insetBy(dx: -24, dy: -24).contains(segments[$0].position) }
-            if feeding && meals[i, default: 0] < 100 {
-                let sip = min(dt * 25, 100 - meals[i, default: 0])
-                meals[i, default: 0] += sip
-                blood += sip
+            hostMeters[i].text = "\(Int(ledger.portions[i])) / 100"
+            if ledger.portions[i] >= 100 {
+                target.fillColor = .systemGray
+            } else if feedingHosts.contains(i) {
                 caption.text = ["THE BUFFALO HAS FILED A COMPLAINT.", "ALL-INCLUSIVE NOW INCLUDES YOU.", "THE GUIDE DID NOT BOOK THIS EXCURSION."][i]
-                target.fillColor = meals[i, default: 0] >= 100 ? .systemGray : .systemRed
+                target.fillColor = .systemRed
+            } else {
+                target.fillColor = [UIColor.systemBrown, .systemOrange, .systemTeal][i]
             }
         }
-        score.text = "BREAKFAST  \(Int(blood)) / 300"
-        if blood >= 299.9 {
+        score.text = "BREAKFAST  \(Int(ledger.total)) / 300"
+        if ledger.isComplete {
             finished = true
+            releaseFingers()
             caption.text = "A BLOODY GOOD BREAKFAST. Tap to play again."
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
         }
     }
 }

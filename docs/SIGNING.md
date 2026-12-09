@@ -1,20 +1,30 @@
-# Signing and distribution
+# TestFlight setup
 
-The simulator workflow deliberately builds unsigned. No keys are needed to review or build it for the simulator.
+The workflow follows [Peaker's Xcode 27 setup](https://github.com/mowolf/peaker/blob/master/.github/workflows/ios.yml): `xcode-27` runners, an unsigned archive, and App Store Connect API authentication for cloud-managed distribution signing. No P12 certificate is required by this path. The project retains an iOS 27 minimum.
 
-For local device runs, configure your team and automatic signing in Xcode. Store durable `DEVELOPMENT_TEAM` and bundle ID settings in `project.yml` (team IDs are not secrets). Confirm ownership of `com.mowolf.leech-simulator` or replace it with an available identifier.
+## One-time setup
 
-For a future manual TestFlight workflow, use GitHub Actions repository/environment secrets, never committed files:
+1. Make an `xcode-27` runner available to this repository, as for Peaker. The label is used literally; it must resolve to a runner with Xcode 27 and the iOS 27 SDK. The selection script checks actual Xcode versions rather than assuming an application filename.
+2. Register an explicit App ID for `com.mowolf.leech-simulator` in the Apple Developer portal and create the corresponding iOS app record in App Store Connect. Alternatively set the GitHub Actions repository variable `IOS_BUNDLE_ID` to your registered identifier. Set the same identifier locally for device builds.
+3. Add these **repository or accessible organization secrets** under GitHub Settings → Secrets and variables → Actions. Secrets on UV/Peaker are not automatically available to another repository.
 
-| Secret | Contents |
+| Secret | Value |
 | --- | --- |
-| `APPLE_CERTIFICATE_P12_BASE64` | Base64 distribution certificate with private key |
-| `APPLE_CERTIFICATE_PASSWORD` | Password for the P12 |
-| `APPLE_PROVISIONING_PROFILE_BASE64` | Matching App Store profile |
-| `APP_STORE_CONNECT_KEY_P8` | App Store Connect API private key |
-| `APP_STORE_CONNECT_KEY_ID` | API key ID |
-| `APP_STORE_CONNECT_ISSUER_ID` | Issuer ID |
+| `APPLE_TEAM_ID` | Apple Developer team ID |
+| `APP_STORE_CONNECT_KEY_ID` | App Store Connect API key ID |
+| `APP_STORE_CONNECT_ISSUER_ID` | API issuer ID |
+| `APP_STORE_CONNECT_PRIVATE_KEY` | Raw `.p8` contents or base64-encoded `.p8` |
 
-A distribution workflow should create a temporary keychain, import the certificate/profile, archive with the correct team and bundle ID, export with App Store Connect options, upload using the API key, and remove temporary credentials in an always-run cleanup step. Add it once team, bundle ID and provisioning are known. No distribution/upload workflow is enabled in this starter.
+Use a key/account with access to this app and permission for cloud-managed distribution signing (the Admin role used by the reference workflow). Cloud-managed signing must be enabled/available for the team. If Apple cannot provision/sign automatically, the export step reports the failure; the workflow does not create development certificates on each run.
 
-Do not paste key material into chat. Add secrets directly in GitHub Settings → Secrets and variables → Actions. Certificates, profiles, API keys and `.env` files are ignored by Git.
+## What runs
+
+- Pull requests: gameplay-rule tests and an unsigned simulator build; no upload.
+- Pushes to `main`: tests/build, then archive/sign/upload when all four secrets are present.
+- Actions → iOS → Run workflow on `main`: the TestFlight checkbox controls upload.
+- Missing signing secrets: build still runs, upload reports that it was skipped.
+- Build numbers use `github.run_number`. A re-run keeps the same build number; if Apple already accepted that build, start a new workflow run instead.
+
+The private key is written to a mode-restricted temporary directory and removed by an EXIT trap even when archive/export fails. Key material is never committed. The app currently uses no special entitlements, extensions, or third-party frameworks, so it needs none of Peaker's HealthKit/ad-hoc entitlement handling.
+
+After upload, wait for Apple processing, complete any required TestFlight beta metadata, and assign testers in App Store Connect. Upload success does not mean Apple has completed processing or approved external testing.

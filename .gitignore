@@ -9,3 +9,6 @@ LeechSimulator.xcodeproj/
 *.p8
 *.mobileprovision
 *.cer
+
+.build/
+.swiftpm/

@@ -1,32 +1,89 @@
-name: iOS build
+name: iOS
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      testflight:
+        description: Upload to TestFlight
+        type: boolean
+        default: true
 permissions:
   contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: bash
 jobs:
-  simulator:
-    runs-on: macos-latest
+  build:
+    name: Test and build
+    runs-on: xcode-27
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Verify iOS 27 SDK
-        shell: bash
+      - name: Select Xcode 27
+        run: bash scripts/select-xcode.sh
+      - name: Test gameplay rules
+        run: swift test --package-path Packages/LeechCore
+      - name: Generate project
         run: |
-          xcodebuild -version
-          SDK_VERSION=$(xcrun --sdk iphonesimulator --show-sdk-version)
-          SDK_MAJOR=${SDK_VERSION%%.*}
-          if [ "$SDK_MAJOR" -lt 27 ]; then
-            echo "::error::iOS 27 SDK required. Select an Xcode 27 runner/toolchain when available. Installed SDK: $SDK_VERSION"
-            exit 1
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Build simulator app
+        run: |
+          set -o pipefail
+          xcodebuild build -project LeechSimulator.xcodeproj -scheme LeechSimulator \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
+      - name: Save build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-${{ github.run_number }}
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 5
+  testflight:
+    name: TestFlight
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.testflight))
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+      BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'com.mowolf.leech-simulator' }}
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - name: Check signing configuration
+        id: signing
+        run: |
+          missing=''
+          for name in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY; do
+            if [[ -z "${!name}" ]]; then missing="$missing $name"; fi
+          done
+          if [[ -n "$missing" ]]; then
+            echo "::warning::TestFlight skipped; missing:$missing. See docs/SIGNING.md."
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            echo 'TestFlight skipped: signing secrets are not configured. See docs/SIGNING.md.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
           fi
-      - name: Install project generator
-        run: brew install xcodegen
-      - name: Generate Xcode project
-        run: xcodegen generate
-      - name: Build unsigned simulator app
-        run: >-
-          xcodebuild -project LeechSimulator.xcodeproj
-          -scheme LeechSimulator -configuration Debug
-          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
-          -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - uses: actions/checkout@v4
+        if: steps.signing.outputs.ready == 'true'
+      - name: Select Xcode 27
+        if: steps.signing.outputs.ready == 'true'
+        run: bash scripts/select-xcode.sh
+      - name: Generate project
+        if: steps.signing.outputs.ready == 'true'
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Archive, sign and upload
+        if: steps.signing.outputs.ready == 'true'
+        run: bash scripts/testflight.sh
