@@ -1,6 +1,6 @@
 # TestFlight setup
 
-The workflow follows [Peaker's Xcode 27 setup](https://github.com/mowolf/peaker/blob/master/.github/workflows/ios.yml): `xcode-27` runners, an unsigned archive, and App Store Connect API authentication for cloud-managed distribution signing. No P12 certificate is required by this path. The project retains an iOS 27 minimum.
+The workflow follows [Peaker's Xcode 27 setup](https://github.com/mowolf/peaker/blob/master/.github/workflows/ios.yml): `xcode-27` runners, an unsigned archive, and App Store Connect API authentication for cloud-managed distribution signing. No P12 certificate is required by this path. The Godot game retains an iOS 27 minimum. The workflow downloads Godot 4.7.2 and matching iOS templates, exports `build/ios/LeechSimulator.xcodeproj`, and then builds/archives that project. XcodeGen is no longer used.
 
 ## One-time setup
 
@@ -19,12 +19,12 @@ Use a key/account with access to this app and permission for cloud-managed distr
 
 ## What runs
 
-- Pull requests: gameplay-rule tests and an unsigned simulator build; no upload.
-- Pushes to `main`: tests/build, then archive/sign/upload when all four secrets are present.
+- Pull requests: Godot multitouch/physics/feeding smoke test and unsigned iOS device build; no upload.
+- Pushes to `main`: Godot smoke test/native iOS build, then archive/sign/upload when all four secrets are present.
 - Actions → iOS → Run workflow on `main`: the TestFlight checkbox controls upload.
 - Missing signing secrets: build still runs, upload reports that it was skipped.
 - Build numbers use `github.run_number`. A re-run keeps the same build number; if Apple already accepted that build, start a new workflow run instead.
 
-The private key is written to a mode-restricted temporary directory and removed by an EXIT trap even when archive/export fails. Key material is never committed. The app currently uses no special entitlements, extensions, or third-party frameworks, so it needs none of Peaker's HealthKit/ad-hoc entitlement handling.
+The private key is written to a mode-restricted temporary directory and removed by an EXIT trap even when archive/export fails. Key material is never committed. The game uses no special entitlements or app extensions, so it needs none of Peaker's HealthKit entitlement handling. Godot's generated Xcode project supplies its engine libraries. Keep editor and export templates at the exact same version.
 
 After upload, wait for Apple processing, complete any required TestFlight beta metadata, and assign testers in App Store Connect. Upload success does not mean Apple has completed processing or approved external testing.

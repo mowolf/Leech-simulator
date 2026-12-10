@@ -1,0 +1,30 @@
+config_version=5
+
+[application]
+config/name="Leech, Please."
+config/version="0.2.0"
+run/main_scene="res://jungle.tscn"
+config/features=PackedStringArray("4.7", "Mobile")
+config/icon="res://assets/icon.png"
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/handheld/orientation=0
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="mobile"
+rendering_device/driver.ios="metal"
+textures/default_filters/use_nearest_mipmap_filter=false
+environment/defaults/default_clear_color=Color(0.04,0.12,0.13,1)
+
+[physics]
+common/physics_ticks_per_second=120
+common/physics_interpolation=true
+3d/default_gravity=9.8
+
+[input_devices]
+pointing/emulate_mouse_from_touch=false
+pointing/emulate_touch_from_mouse=false

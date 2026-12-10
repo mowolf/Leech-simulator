@@ -1,14 +1,12 @@
 .DS_Store
 build/
 DerivedData/
+.godot/
 *.xcuserstate
 xcuserdata/
-LeechSimulator.xcodeproj/
 .env
 *.p12
 *.p8
 *.mobileprovision
 *.cer
-
-.build/
-.swiftpm/
+godot-3d-preview.png

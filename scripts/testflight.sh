@@ -13,7 +13,7 @@ else
 fi
 openssl pkey -in "$key" -noout >/dev/null
 archive="$RUNNER_TEMP/LeechSimulator.xcarchive"
-xcodebuild archive -project LeechSimulator.xcodeproj -scheme LeechSimulator \
+xcodebuild archive -project build/ios/LeechSimulator.xcodeproj -scheme LeechSimulator \
   -configuration Release -destination 'generic/platform=iOS' -archivePath "$archive" \
   DEVELOPMENT_TEAM="$APPLE_TEAM_ID" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO

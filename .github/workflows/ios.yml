@@ -26,17 +26,19 @@ jobs:
       - uses: actions/checkout@v4
       - name: Select Xcode 27
         run: bash scripts/select-xcode.sh
-      - name: Test gameplay rules
-        run: swift test --package-path Packages/LeechCore
-      - name: Generate project
+      - name: Install Godot and iOS export templates
+        run: bash scripts/install-godot.sh
+      - name: Import and test 3D game
         run: |
-          command -v xcodegen >/dev/null || brew install xcodegen
-          xcodegen generate
-      - name: Build simulator app
+          "$GODOT" --headless --path game --editor --import --quit
+          "$GODOT" --headless --path game -- --smoke
+      - name: Export Godot iOS project
+        run: bash scripts/export-ios.sh
+      - name: Build iOS game (unsigned)
         run: |
           set -o pipefail
-          xcodebuild build -project LeechSimulator.xcodeproj -scheme LeechSimulator \
-            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+          xcodebuild build -project build/ios/LeechSimulator.xcodeproj -scheme LeechSimulator \
+            -configuration Debug -destination 'generic/platform=iOS' \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
       - name: Save build log
         if: always()
@@ -79,11 +81,12 @@ jobs:
       - name: Select Xcode 27
         if: steps.signing.outputs.ready == 'true'
         run: bash scripts/select-xcode.sh
-      - name: Generate project
+      - name: Install Godot and iOS export templates
         if: steps.signing.outputs.ready == 'true'
-        run: |
-          command -v xcodegen >/dev/null || brew install xcodegen
-          xcodegen generate
+        run: bash scripts/install-godot.sh
+      - name: Export Godot iOS project
+        if: steps.signing.outputs.ready == 'true'
+        run: bash scripts/export-ios.sh
       - name: Archive, sign and upload
         if: steps.signing.outputs.ready == 'true'
         run: bash scripts/testflight.sh
