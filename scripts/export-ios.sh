@@ -15,5 +15,5 @@ p.write_text(s)
 PY
 "$GODOT" --headless --path game --editor --import --quit
 mkdir -p build/ios
-"$GODOT" --headless --path game --export-release iOS "$(pwd)/build/ios/LeechSimulator.xcodeproj"
+"$GODOT" --headless --verbose --path game --export-release iOS "$(pwd)/build/ios/LeechSimulator.xcodeproj" 2>&1 | tee "${RUNNER_TEMP:-/tmp}/godot-export.log"
 test -f build/ios/LeechSimulator.xcodeproj/project.pbxproj
