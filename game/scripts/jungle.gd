@@ -1,11 +1,29 @@
 extends Node3D
-## Real 3D rigid bodies and pin joints. Screen-space pads own individual suckers.
+## Anchored two-sucker gait with procedural body arch and Godot collision queries.
 const COUNT := 11
-const SPACING := 0.23
-const RADIUS := 0.17
-const SPEED := 2.6
+const SPACING := 0.055
+const RADIUS := 0.037
+const STRIDE := 0.18
+const MAX_SPAN := 0.57
+const STEP_DURATION := 0.36
+const LEECH_SCALE := 0.22
 const HOST_NAMES := ["BUFFALO", "TOURIST", "JUNGLE GUIDE"]
 var bodies: Array[RigidBody3D] = []
+var hosts: Array[AnimatableBody3D] = []
+var host_local: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var active_end := -1
+var last_end := 0
+var step_time := 0.0
+var step_from := Vector3.ZERO
+var step_to := Vector3.ZERO
+var blood_clock := 0.0
+var blood_marks: Array[Node3D] = []
+var gore_enabled := true
+var sound_enabled := true
+var slurp: AudioStreamPlayer
+var latch_sound: AudioStreamPlayer
+var gore_button: Button
+var sound_button: Button
 var endpoints := [0, COUNT - 1]
 var latched: Array[bool] = [true, true]
 var host_attachment: Array[int] = [-1, -1]
@@ -34,6 +52,7 @@ func _ready() -> void:
 	build_world()
 	build_leech()
 	build_hud()
+	build_audio()
 	if smoke:
 		set_paused(false)
 		get_tree().create_timer(3.0).timeout.connect(run_smoke_checks)
@@ -120,31 +139,37 @@ func build_world() -> void:
 			frond.rotation = Vector3(0.2, j * TAU / 5.0, 0.22)
 	for i in range(3): build_host(i)
 	camera = Camera3D.new()
-	camera.fov = 54
+	camera.fov = 68
+	camera.near = 0.012
 	camera.far = 65
 	add_child(camera)
-	camera.position = Vector3(0, 7.6, 10)
-	camera.look_at(Vector3(0, 0, -1.5))
+	camera.position = Vector3(0, 0.42, 2.95)
+	camera.look_at(Vector3(0, 0.16, 1.45))
 	camera.current = true
 
 func build_host(index: int) -> void:
-	var host := StaticBody3D.new()
+	var host := AnimatableBody3D.new()
+	host.sync_to_physics = false
 	host.name = "Host%d" % index
 	host.set_meta("host", index)
 	add_child(host)
 	host.position = host_positions[index]
+	hosts.append(host)
 	var skin := Color("a97e56") if index == 0 else Color("e9b994")
 	if index == 0:
 		box(host, Vector3(0, 1.0, 0), Vector3(1.4, 0.8, 0.8), skin)
 		ball(host, Vector3(0, 1.15, 0.55), Vector3(0.85, 0.7, 0.7), skin)
 		for x in [-0.5, 0.5]:
-			for z in [-0.25, 0.25]: box(host, Vector3(x, 0.35, z), Vector3(0.22, 0.7, 0.22), Color("6b5344"))
+			for z in [-0.25, 0.25]:
+				var leg := box(host, Vector3(x, 0.35, z), Vector3(0.22, 0.7, 0.22), Color("6b5344"))
+				leg.set_meta("leg_phase", x * z * 12.0)
 		for x in [-0.5, 0.5]:
 			var horn := box(host, Vector3(x, 1.65, 0.55), Vector3(0.12, 0.55, 0.12), Color("eee0b5"))
 			horn.rotation.z = -x
 	else:
 		for x in [-0.2, 0.2]:
-			box(host, Vector3(x, 0.35, 0), Vector3(0.23, 0.7, 0.3), skin)
+			var leg := box(host, Vector3(x, 0.35, 0), Vector3(0.23, 0.7, 0.3), skin)
+			leg.set_meta("leg_phase", x * 8.0)
 			box(host, Vector3(x, 0.12, 0.08), Vector3(0.28, 0.24, 0.48), Color("41473c"))
 		box(host, Vector3(0, 0.9, 0), Vector3(0.75, 0.4, 0.45), Color("345d53"))
 		box(host, Vector3(0, 1.45, 0), Vector3(0.8, 0.8, 0.48), Color("eb974e") if index == 1 else Color("729661"))
@@ -180,32 +205,30 @@ func build_leech() -> void:
 		body.angular_damp = 5.0
 		body.continuous_cd = true
 		add_child(body)
-		body.position = Vector3((i - 5) * SPACING, RADIUS + 0.02, 2.0)
+		body.position = Vector3((i - 5) * SPACING, RADIUS + 0.003, 2.0)
+		body.freeze = true
+		body.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
 		var sphere := SphereShape3D.new()
 		sphere.radius = RADIUS
 		var collision := CollisionShape3D.new()
 		collision.shape = sphere
 		body.add_child(collision)
 		var is_end := i == 0 or i == COUNT - 1
-		ball(body, Vector3.ZERO, Vector3.ONE * (0.43 if is_end else 0.35), Color("ed78ac") if is_end else Color("b94d82"))
+		var body_visual := Node3D.new()
+		body.add_child(body_visual)
+		body_visual.name = "Visual"
+		body_visual.scale = Vector3.ONE * LEECH_SCALE
+		ball(body_visual, Vector3.ZERO, Vector3.ONE * (0.43 if is_end else 0.35), Color("ed78ac") if is_end else Color("b94d82"))
 		if is_end:
 			var ring := TorusMesh.new()
 			ring.inner_radius = 0.15
 			ring.outer_radius = 0.23
-			mesh(body, ring, Vector3.ZERO, Color("f7d478"))
-			body.freeze = true
+			mesh(body_visual, ring, Vector3.ZERO, Color("f7d478"))
 		if i == COUNT - 1:
 			for x in [-0.08, 0.08]:
-				ball(body, Vector3(x, 0.14, -0.1), Vector3(0.10, 0.10, 0.10), Color.WHITE)
-				ball(body, Vector3(x, 0.15, -0.145), Vector3.ONE * 0.045, Color("172c32"))
+				ball(body_visual, Vector3(x, 0.14, -0.1), Vector3(0.10, 0.10, 0.10), Color.WHITE)
+				ball(body_visual, Vector3(x, 0.15, -0.145), Vector3.ONE * 0.045, Color("172c32"))
 		bodies.append(body)
-		if i > 0:
-			var joint := PinJoint3D.new()
-			add_child(joint)
-			joint.position = (body.position + bodies[i - 1].position) * 0.5
-			joint.node_a = joint.get_path_to(bodies[i - 1])
-			joint.node_b = joint.get_path_to(body)
-			joint.set_param(PinJoint3D.PARAM_BIAS, 0.6)
 
 func label_ui(text_value: String, font_size: int) -> Label:
 	var label := Label.new()
@@ -230,7 +253,7 @@ func build_hud() -> void:
 	score = label_ui("BREAKFAST  0 / 300", 22)
 	score.position = Vector2(32, 53)
 	hud.add_child(score)
-	info = label_ui("Hold either pad. Slide to crawl. Release to latch.", 20)
+	info = label_ui("Anchor. Arch. Reach. Suck. Repeat.", 20)
 	info.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 	info.position = Vector2(390, 24)
 	info.add_theme_font_size_override("font_size", 18)
@@ -266,7 +289,7 @@ func build_hud() -> void:
 	menu_title = label_ui("TINY LEECH. ENORMOUS DESTINY.", 30)
 	menu_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stack.add_child(menu_title)
-	menu_text = label_ui("Two fingers. Two suckers. One dramatic breakfast.\n\nHold the left pad for your tail, right pad for your head.\nSlide toward a host. Release near it to latch and feed.\nLeave one end latched while moving the other.", 22)
+	menu_text = label_ui("Two fingers. Two suckers. One dramatic breakfast.\n\nLeft finger aims the tail; right finger aims the head.\nHold and aim: one sucker stays planted as the other steps.\nUse both fingers to alternate automatically. Release to feed.", 22)
 	menu_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stack.add_child(menu_text)
 	play_button = Button.new()
@@ -281,16 +304,92 @@ func build_hud() -> void:
 	restart.pressed.connect(func(): get_tree().reload_current_scene())
 	stack.add_child(restart)
 
+	gore_button = Button.new()
+	gore_button.text = "BLOOD: ON"
+	gore_button.position = Vector2(32, 95)
+	gore_button.pressed.connect(func():
+		gore_enabled = not gore_enabled
+		gore_button.text = "BLOOD: ON" if gore_enabled else "BLOOD: OFF"
+		for mark in blood_marks:
+			if is_instance_valid(mark): mark.visible = gore_enabled)
+	hud.add_child(gore_button)
+	sound_button = Button.new()
+	sound_button.text = "SOUND: ON"
+	sound_button.position = Vector2(170, 95)
+	sound_button.pressed.connect(func():
+		sound_enabled = not sound_enabled
+		sound_button.text = "SOUND: ON" if sound_enabled else "SOUND: OFF"
+		if not sound_enabled:
+			slurp.stop()
+			latch_sound.stop())
+	hud.add_child(sound_button)
+
+func build_audio() -> void:
+	slurp = AudioStreamPlayer.new()
+	slurp.stream = load("res://assets/suction.wav")
+	slurp.volume_db = -12
+	add_child(slurp)
+	latch_sound = AudioStreamPlayer.new()
+	latch_sound.stream = load("res://assets/latch.wav")
+	latch_sound.volume_db = -17
+	add_child(latch_sound)
+
+func play_latch() -> void:
+	if sound_enabled and not smoke:
+		latch_sound.pitch_scale = randf_range(0.9, 1.15)
+		latch_sound.play()
+
+func emit_blood(point: Vector3, host: Node3D) -> void:
+	if not gore_enabled: return
+	var spray := CPUParticles3D.new()
+	spray.amount = 14
+	spray.lifetime = 0.5
+	spray.one_shot = true
+	spray.explosiveness = 0.9
+	spray.direction = Vector3(0, 1, 0)
+	spray.spread = 65
+	spray.initial_velocity_min = 0.15
+	spray.initial_velocity_max = 0.55
+	spray.gravity = Vector3(0, -2.0, 0)
+	spray.scale_amount_min = 0.005
+	spray.scale_amount_max = 0.015
+	var drop := SphereMesh.new()
+	drop.radius = 1.0
+	drop.height = 2.0
+	drop.material = material(Color("870c26"), 0.25)
+	spray.mesh = drop
+	add_child(spray)
+	spray.global_position = point
+	spray.emitting = true
+	get_tree().create_timer(0.8).timeout.connect(spray.queue_free)
+	# A wet wound follows its moving host; small clots add a stylized torn edge.
+	var wound := Node3D.new()
+	host.add_child(wound)
+	wound.global_position = point
+	for i in range(3):
+		ball(wound, Vector3(randf_range(-0.025, 0.025), 0, randf_range(-0.025, 0.025)),
+			Vector3(0.035, 0.016, 0.035), Color("650c20"))
+	blood_marks.append(wound)
+	var pool := ball(self, Vector3(point.x, 0.003, point.z), Vector3(0.12, 0.006, 0.09), Color("760c23"))
+	blood_marks.append(pool)
+	while blood_marks.size() > 48:
+		var old: Node3D = blood_marks.pop_front()
+		if is_instance_valid(old): old.queue_free()
+
 func set_paused(value: bool) -> void:
 	if value:
+		active_end = -1
 		for side in range(2): release_end(side)
 		fingers.clear()
 		origins.clear()
 	paused = value
 	menu.visible = value
-	if value and not won:
-		play_button.text = "RESUME THE DRAMA"
-	for i in range(COUNT): bodies[i].freeze = value or (i == 0 and latched[0]) or (i == COUNT - 1 and latched[1])
+	if value and not won: play_button.text = "RESUME THE DRAMA"
+	for body in bodies: body.freeze = true
+	if is_instance_valid(slurp): slurp.stop()
+	if is_instance_valid(latch_sound): latch_sound.stop()
+	for child in get_children():
+		if child is CPUParticles3D: child.speed_scale = 0.0 if value else 1.0
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED and is_instance_valid(menu): set_paused(true)
@@ -302,9 +401,7 @@ func begin_finger(id: int, p: Vector2) -> void:
 	fingers[id] = side
 	origins[id] = p
 	stick[side] = Vector2.ZERO
-	latched[side] = false
-	host_attachment[side] = -1
-	bodies[endpoints[side]].freeze = false
+	# Touching requests a stroke; the sucker stays anchored until that stroke begins.
 	pads[side].modulate = Color("ffd482")
 
 func drag_finger(id: int, p: Vector2) -> void:
@@ -333,61 +430,141 @@ func _input(event: InputEvent) -> void:
 		if event.keycode == KEY_ESCAPE: set_paused(not paused)
 		if event.keycode == KEY_R: get_tree().reload_current_scene()
 
-func release_end(side: int) -> void:
-	stick[side] = Vector2.ZERO
-	if bodies.is_empty(): return
-	var body := bodies[endpoints[side]]
-	var other := bodies[endpoints[1 - side]]
-	# Query actual Godot collision surfaces, including the hosts' sides.
-	var nearest := Vector3.ZERO
-	var nearest_host := -1
-	var best := 0.7
-	var start := body.global_position
+func surface_at(start: Vector3, max_distance: float = 0.12) -> Dictionary:
+	var result: Dictionary = {}
+	var best := max_distance
 	for direction in [Vector3.DOWN, Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
-		var query := PhysicsRayQueryParameters3D.create(start, start + direction * 0.8, 1)
+		var query := PhysicsRayQueryParameters3D.create(start, start + direction * (max_distance + RADIUS), 1)
 		var hit := get_world_3d().direct_space_state.intersect_ray(query)
 		if hit.is_empty(): continue
-		var point: Vector3 = hit.position + hit.normal * (RADIUS + 0.02)
+		var point: Vector3 = hit.position + hit.normal * (RADIUS + 0.003)
 		var distance := point.distance_to(start)
-		if (distance < best or (int(hit.collider.get_meta("host", -1)) >= 0 and distance < 0.45)) and point.distance_to(other.global_position) < 2.5:
+		var is_host := int(hit.collider.get_meta("host", -1)) >= 0
+		if distance < best or (is_host and distance < max_distance):
 			best = distance
-			nearest = point
-			nearest_host = int(hit.collider.get_meta("host", -1))
-	if best < 0.7:
-		body.global_position = nearest
-		body.linear_velocity = Vector3.ZERO
-		body.freeze = true
-		latched[side] = true
-		host_attachment[side] = nearest_host
-		if nearest_host >= 0 and not smoke: Input.vibrate_handheld(30)
-	else:
+			result = {"point": point, "host": int(hit.collider.get_meta("host", -1)), "collider": hit.collider}
+	return result
+
+func latch(side: int, hit: Dictionary) -> void:
+	if hit.is_empty():
 		latched[side] = false
 		host_attachment[side] = -1
-	pads[side].modulate = Color("f7d478") if latched[side] else Color.WHITE
+		return
+	var body := bodies[endpoints[side]]
+	body.global_position = hit.point
+	body.linear_velocity = Vector3.ZERO
+	body.freeze = true
+	latched[side] = true
+	host_attachment[side] = hit.host
+	if hit.host >= 0:
+		host_local[side] = hosts[hit.host].to_local(hit.point)
+		if not smoke: Input.vibrate_handheld(20)
+	play_latch()
+	pads[side].modulate = Color("f7d478")
+
+func release_end(side: int) -> void:
+	stick[side] = Vector2.ZERO
+	if bodies.is_empty() or active_end == side: return
+	latch(side, surface_at(bodies[endpoints[side]].global_position))
+
+func update_hosts(dt: float) -> void:
+	for i in range(hosts.size()):
+		# Slow wandering makes the giant hosts catchable; stops all movement on pause.
+		var phase := elapsed * (0.32 + i * 0.035) + i * 1.7
+		var offset := Vector3(sin(phase) * 0.42, 0, sin(phase * 0.7) * 0.3)
+		var old := hosts[i].position
+		hosts[i].position = host_positions[i] + offset
+		var velocity := (hosts[i].position - old) / maxf(dt, 0.001)
+		for child in hosts[i].get_children():
+			if child.has_meta("leg_phase"):
+				child.rotation.x = sin(elapsed * 5.0 + float(child.get_meta("leg_phase"))) * minf(velocity.length(), 0.25) * 1.5
+	for side in range(2):
+		if latched[side] and host_attachment[side] >= 0:
+			bodies[endpoints[side]].global_position = hosts[host_attachment[side]].to_global(host_local[side])
+
+func start_step(side: int) -> bool:
+	var other := 1 - side
+	if not latched[other] or stick[side].length() < 0.15: return false
+	var start := bodies[endpoints[side]].global_position
+	var anchor := bodies[endpoints[other]].global_position
+	var direction := Vector3(stick[side].x, 0, stick[side].y).normalized()
+	var destination := start + direction * STRIDE
+	var separation := destination - anchor
+	if separation.length() > MAX_SPAN:
+		destination = anchor + separation.normalized() * MAX_SPAN
+	if destination.distance_to(start) < 0.025: return false
+	var hit := surface_at(destination, 0.16)
+	var sweep := PhysicsRayQueryParameters3D.create(start, destination, 1)
+	var obstruction := get_world_3d().direct_space_state.intersect_ray(sweep)
+	if not obstruction.is_empty():
+		hit = {"point": obstruction.position + obstruction.normal * (RADIUS + 0.003),
+			"host": int(obstruction.collider.get_meta("host", -1)), "collider": obstruction.collider}
+	if hit.is_empty(): return false
+	active_end = side
+	step_time = 0
+	step_from = start
+	step_to = hit.point
+	latched[side] = false
+	host_attachment[side] = -1
+	pads[side].modulate = Color("ffd482")
+	return true
+
+func update_crawl(dt: float) -> void:
+	if active_end < 0:
+		# With both fingers down, alternate ends. There is always a planted sucker.
+		for side in [1 - last_end, last_end]:
+			if fingers.values().has(side) and start_step(side): break
+	if active_end >= 0:
+		step_time += dt
+		var t := minf(step_time / STEP_DURATION, 1.0)
+		var smooth := t * t * (3.0 - 2.0 * t)
+		var p := step_from.lerp(step_to, smooth)
+		p.y += sin(t * PI) * 0.075
+		bodies[endpoints[active_end]].global_position = p
+		if t >= 1.0:
+			var side := active_end
+			active_end = -1
+			last_end = side
+			latch(side, surface_at(p, 0.16))
+	var a := bodies[0].global_position
+	var b := bodies[-1].global_position
+	var span := a.distance_to(b)
+	# Inverse-kinematic arch: contraction lifts the belly, extension lays it down.
+	var arch := clampf((MAX_SPAN - span) * 0.7, 0.008, 0.16)
+	if active_end >= 0: arch += sin(minf(step_time / STEP_DURATION, 1.0) * PI) * 0.07
+	for i in range(1, COUNT - 1):
+		var u := float(i) / (COUNT - 1)
+		bodies[i].global_position = a.lerp(b, u) + Vector3.UP * sin(u * PI) * arch
+		var swelling := 1.0 + (meals[0] + meals[1] + meals[2]) / 900.0
+		bodies[i].get_node("Visual").scale = Vector3.ONE * LEECH_SCALE * swelling
 
 func _physics_process(dt: float) -> void:
 	if paused: return
 	elapsed += dt
-	for side in range(2):
-		if not fingers.values().has(side): continue
-		var body := bodies[endpoints[side]]
-		var other := bodies[endpoints[1 - side]]
-		var move := Vector3(stick[side].x, 0, stick[side].y)
-		var separation := body.global_position - other.global_position
-		if separation.length() > 2.25 and move.dot(separation) > 0: move = move.slide(separation.normalized())
-		var desired := move * SPEED
-		# A small lift clears ground friction while held. Gravity returns the sucker on release.
-		desired.y = clampf((0.38 - body.position.y) * 12.0, -2.0, 2.0)
-		body.linear_velocity = body.linear_velocity.lerp(desired, 1.0 - exp(-18.0 * dt))
+	update_hosts(dt)
+	update_crawl(dt)
 	var midpoint := (bodies[0].global_position + bodies[-1].global_position) / 2.0
-	var target_camera := midpoint + Vector3(0, 4.8, 6.2)
-	camera.position = camera.position.lerp(target_camera, 1.0 - exp(-3.0 * dt))
-	camera.look_at(midpoint + Vector3(0, 0, -1.2))
+	var target_camera := midpoint + Vector3(0, 0.38, 0.85)
+	var camera_ray := PhysicsRayQueryParameters3D.create(midpoint + Vector3.UP * 0.08, target_camera, 1)
+	var camera_hit := get_world_3d().direct_space_state.intersect_ray(camera_ray)
+	if not camera_hit.is_empty(): target_camera = camera_hit.position + camera_hit.normal * 0.06
+	camera.position = camera.position.lerp(target_camera, 1.0 - exp(-6.0 * dt))
+	camera.look_at(midpoint + Vector3(0, 0.13, -0.45))
+	var feeding := false
+	blood_clock += dt
 	for i in range(3):
-		if host_attachment.has(i): meals[i] = minf(100.0, meals[i] + dt * 25.0)
-		meters[i].text = "%s\n%d / 100" % [HOST_NAMES[i], meals[i]]
 		if host_attachment.has(i) and meals[i] < 100:
+			feeding = true
+			meals[i] = minf(100.0, meals[i] + dt * 25.0)
 			info.text = ["THE BUFFALO HAS FILED A COMPLAINT.", "ALL-INCLUSIVE NOW INCLUDES YOU.", "THIS WAS NOT IN THE GUIDEBOOK."][i]
+			if blood_clock > 0.28:
+				for side in range(2):
+					if host_attachment[side] == i: emit_blood(bodies[endpoints[side]].global_position, hosts[i])
+		meters[i].text = "%s\n%d / 100" % [HOST_NAMES[i], meals[i]]
+	if blood_clock > 0.28: blood_clock = 0
+	if feeding and sound_enabled and not smoke:
+		if not slurp.playing: slurp.play()
+	else: slurp.stop()
 	score.text = "BREAKFAST  %d / 300" % (meals[0] + meals[1] + meals[2])
 	if meals.min() >= 100:
 		won = true
@@ -397,39 +574,51 @@ func _physics_process(dt: float) -> void:
 		play_button.text = "PLAY AGAIN"
 
 func run_smoke_checks() -> void:
-	assert(bodies.size() == COUNT, "Missing physics bodies")
-	assert(camera.current, "Missing 3D camera")
+	assert(bodies.size() == COUNT)
+	assert(slurp.stream != null and latch_sound.stream != null, "Audio samples missing")
+	var tail_anchor := bodies[0].global_position
+	begin_finger(10, Vector2(1100, 600))
+	drag_finger(10, Vector2(1025, 600))
+	assert(start_step(1), "Aimed head must begin a stride")
+	update_crawl(STEP_DURATION * 0.5)
+	assert(bodies[0].global_position.is_equal_approx(tail_anchor), "Planted tail must not slide")
+	assert(bodies[5].global_position.y > RADIUS + 0.04, "Belly must arch")
+	update_crawl(STEP_DURATION * 0.5)
+	assert(latched[1] and active_end == -1, "Stride must finish with a latch")
+	end_finger(10)
+	begin_finger(20, Vector2(100, 600))
+	drag_finger(20, Vector2(100, 525))
+	begin_finger(21, Vector2(1100, 600))
+	drag_finger(21, Vector2(1100, 525))
+	var completed_sides: Array[int] = []
+	for _tick in range(80):
+		var previous_end := active_end
+		update_crawl(0.02)
+		assert(latched[0] or latched[1], "At least one sucker must remain planted")
+		if previous_end >= 0 and active_end < 0: completed_sides.append(last_end)
+	assert(completed_sides.size() >= 3, "Both fingers must produce repeated strides")
+	for i in range(1, completed_sides.size()):
+		assert(completed_sides[i] != completed_sides[i - 1], "Automatic strides must alternate")
+	active_end = -1
+	end_finger(20)
+	end_finger(21)
+	var host := hosts[0]
+	bodies[0].global_position = host.global_position + Vector3(-1.2, RADIUS, 0)
+	bodies[-1].global_position = host.global_position + Vector3(-0.79, RADIUS, 0)
+	release_end(1)
+	assert(host_attachment[1] == 0, "Host must latch")
 	var before := bodies[-1].global_position
-	var head_touch := InputEventScreenTouch.new()
-	head_touch.index = 10
-	head_touch.pressed = true
-	head_touch.position = Vector2(1100, 600)
-	get_viewport().push_input(head_touch, true)
-	var drag := InputEventScreenDrag.new()
-	drag.index = 10
-	drag.position = Vector2(1175, 600)
-	get_viewport().push_input(drag, true)
-	var tail_touch := InputEventScreenTouch.new()
-	tail_touch.index = 11
-	tail_touch.pressed = true
-	tail_touch.position = Vector2(120, 600)
-	get_viewport().push_input(tail_touch, true)
-	Input.flush_buffered_events()
-	await get_tree().process_frame
-	assert(fingers.size() == 2, "Two fingers must own different ends")
-	assert(not bodies[-1].freeze and not bodies[0].freeze, "Controls must release sucker bodies")
-	get_tree().create_timer(0.4).timeout.connect(func():
-		assert(bodies[-1].global_position.distance_to(before) > 0.05, "Head did not move")
-		end_finger(10)
-		end_finger(11)
-		assert(fingers.is_empty(), "Stuck finger ownership")
-		bodies[0].global_position = Vector3(-5.4, 0.2, -2.8)
-		bodies[-1].global_position = Vector3(-3.74, 0.2, -2.8)
-		release_end(1)
-		assert(host_attachment[1] == 0, "Host surface must latch to buffalo")
-		_physics_process(0.1)
-		assert(meals[0] > 0, "Latched host must award blood")
-		set_paused(true)
-		assert(paused and bodies[5].freeze, "Pause must freeze physics")
-		print("PASS: 3D world, rigid bodies, two-finger input, movement, host attachment, feeding, release, pause")
-		get_tree().quit())
+	var old_host := host.global_position
+	elapsed += 0.5
+	update_hosts(0.1)
+	assert(host.global_position.distance_to(old_host) > 0.01, "Host must wander")
+	assert((bodies[-1].global_position - before).is_equal_approx(host.global_position - old_host), "Attached leech must ride moving host")
+	_physics_process(0.3)
+	assert(meals[0] > 0, "Host must feed")
+	assert(not blood_marks.is_empty(), "Feeding must emit blood and wound marks")
+	var time_before := elapsed
+	set_paused(true)
+	_physics_process(0.2)
+	assert(elapsed == time_before, "Pause must stop hosts, crawling and feeding")
+	print("PASS: anchored stride, belly arch, latch, moving host transport, feeding, blood, audio, pause")
+	get_tree().quit()
