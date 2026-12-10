@@ -44,6 +44,8 @@ var menu_text: Label
 var play_button: Button
 var paused := true
 var won := false
+var lost := false
+var atmosphere: Node3D
 var elapsed := 0.0
 var smoke := false
 
@@ -53,6 +55,9 @@ func _ready() -> void:
 	build_leech()
 	build_hud()
 	build_audio()
+	atmosphere = preload("res://scripts/atmosphere.gd").new()
+	add_child(atmosphere)
+	atmosphere.setup(self)
 	if smoke:
 		set_paused(false)
 		get_tree().create_timer(3.0).timeout.connect(run_smoke_checks)
@@ -267,7 +272,7 @@ func build_hud() -> void:
 	pause.pressed.connect(func(): set_paused(true))
 	hud.add_child(pause)
 	for side in range(2):
-		var pad := label_ui("◉  " + ("TAIL" if side == 0 else "HEAD") + "\nHOLD + SLIDE", 22)
+		var pad := label_ui("◉  " + ("TAIL" if side == 0 else "HEAD") + "\nAIM + CRAWL", 22)
 		pad.position = Vector2(40 if side == 0 else 1000, 570)
 		pad.size = Vector2(235, 115)
 		pad.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -296,7 +301,7 @@ func build_hud() -> void:
 	play_button.text = "ENTER THE JUNGLE"
 	play_button.custom_minimum_size.y = 55
 	play_button.pressed.connect(func():
-		if won: get_tree().reload_current_scene()
+		if won or lost: get_tree().reload_current_scene()
 		else: set_paused(false))
 	stack.add_child(play_button)
 	var restart := Button.new()
@@ -384,7 +389,7 @@ func set_paused(value: bool) -> void:
 		origins.clear()
 	paused = value
 	menu.visible = value
-	if value and not won: play_button.text = "RESUME THE DRAMA"
+	if value and not won and not lost: play_button.text = "RESUME THE DRAMA"
 	for body in bodies: body.freeze = true
 	if is_instance_valid(slurp): slurp.stop()
 	if is_instance_valid(latch_sound): latch_sound.stop()
@@ -414,6 +419,10 @@ func end_finger(id: int) -> void:
 	var side: int = fingers[id]
 	fingers.erase(id)
 	origins.erase(id)
+	if fingers.is_empty() and active_end >= 0:
+		var stopping_end := active_end
+		active_end = -1
+		latch(stopping_end, surface_at(bodies[endpoints[stopping_end]].global_position, 0.16))
 	release_end(side)
 
 func _input(event: InputEvent) -> void:
@@ -427,7 +436,7 @@ func _input(event: InputEvent) -> void:
 		else: end_finger(-1)
 	elif event is InputEventMouseMotion and fingers.has(-1): drag_finger(-1, event.position)
 	elif event is InputEventKey and event.pressed:
-		if event.keycode == KEY_ESCAPE: set_paused(not paused)
+		if event.keycode == KEY_ESCAPE and not won and not lost: set_paused(not paused)
 		if event.keycode == KEY_R: get_tree().reload_current_scene()
 
 func surface_at(start: Vector3, max_distance: float = 0.12) -> Dictionary:
@@ -573,6 +582,14 @@ func _physics_process(dt: float) -> void:
 		menu_text.text = "All three hosts. One very satisfied ground leech."
 		play_button.text = "PLAY AGAIN"
 
+func lose_to_bird() -> void:
+	if lost or won: return
+	lost = true
+	set_paused(true)
+	menu_title.text = "A VERY SHORT DOCUMENTARY."
+	menu_text.text = "The bird enjoyed its breakfast. You were the breakfast.\n\nWhen a bird watches, release BOTH pads and stay still.\nMovement attracts it. Stillness makes it lose interest."
+	play_button.text = "TRY AGAIN — BE LESS DELICIOUS"
+
 func run_smoke_checks() -> void:
 	assert(bodies.size() == COUNT)
 	assert(slurp.stream != null and latch_sound.stream != null, "Audio samples missing")
@@ -620,5 +637,23 @@ func run_smoke_checks() -> void:
 	set_paused(true)
 	_physics_process(0.2)
 	assert(elapsed == time_before, "Pause must stop hosts, crawling and feeding")
-	print("PASS: anchored stride, belly arch, latch, moving host transport, feeding, blood, audio, pause")
+	assert(is_instance_valid(atmosphere.rain), "Weather must exist")
+	assert(atmosphere.birds.size() == 2, "Predators must exist")
+	var Brain = preload("res://scripts/bird_brain.gd")
+	var watcher = Brain.new()
+	assert(not watcher.advance(0.2, true, true))
+	assert(watcher.state == Brain.State.WATCHING, "Movement must attract birds")
+	assert(not watcher.advance(0.7, false, true))
+	assert(watcher.state == Brain.State.RETREAT, "Stillness must make birds ignore player")
+	var hunter = Brain.new()
+	hunter.advance(1.9, true, true)
+	assert(hunter.state == Brain.State.DIVING)
+	assert(hunter.advance(1.3, true, true), "Continued movement must be dangerous")
+	var escape = Brain.new()
+	escape.advance(1.9, true, true)
+	assert(not escape.advance(0.7, false, true))
+	assert(escape.state == Brain.State.RETREAT, "Stopping must cancel a dive")
+	lose_to_bird()
+	assert(lost and paused and fingers.is_empty(), "Bird defeat must stop gameplay")
+	print("PASS: crawl, feeding, moving hosts, weather, bird detection, stillness escape, dive cancellation, defeat")
 	get_tree().quit()
