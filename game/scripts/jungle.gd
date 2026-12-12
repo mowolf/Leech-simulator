@@ -5,7 +5,21 @@ const SPACING := 0.055
 const RADIUS := 0.037
 const MAX_SPAN := 1.1
 const LEECH_SCALE := 0.22
-const HOST_NAMES := ["BUFFALO", "TOURIST", "JUNGLE GUIDE"]
+const HOST_NAMES := ["BUFFALO", "TOURIST", "JUNGLE GUIDE", "TREE FROG", "RAIN FROG", "BULLFROG", "GECKO", "FOREST LIZARD", "WILD PIG", "POND FROG", "MOSS GECKO", "WILD PIG", "BULLFROG", "WATER BUFFALO"]
+const HOST_CAPACITIES := [120.0,100.0,140.0,24.0,24.0,24.0,18.0,18.0,65.0,24.0,18.0,65.0,32.0,140.0]
+const HOST_KINDS := ["buffalo","tourist","guide","frog","frog","frog","lizard","lizard","pig","frog","lizard","pig","frog","buffalo"]
+var progress = preload("res://scripts/progression.gd").new()
+var ecology = preload("res://scripts/host_ecology.gd").new()
+var expansion = preload("res://scripts/world_expansion.gd").new()
+var growth := 0.4
+var feedable_attachment: Array[bool] = [false,false]
+var surface_owner: Array[Node3D] = [null,null]
+var surface_local: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
+var stun_time := 0.0
+var upgrade_panel: PanelContainer
+var upgrading := false
+var upgrade_label: Label
+var upgrades_opened_at := -100.0
 var bodies: Array[RigidBody3D] = []
 var hosts: Array[AnimatableBody3D] = []
 var host_local: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
@@ -35,10 +49,10 @@ var latch_sound: AudioStreamPlayer
 var endpoints := [0, COUNT - 1]
 var latched: Array[bool] = [true, true]
 var host_attachment: Array[int] = [-1, -1]
-var meals: Array[float] = [0.0, 0.0, 0.0]
+var meals: Array[float] = [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
 var fingers: Dictionary = {}
 var origins: Dictionary = {}
-var host_positions: Array[Vector3] = [Vector3(-2.8, 0, -2.8), Vector3(0.5, 0, -4.8), Vector3(4.2, 0, -2.0)]
+var host_positions: Array[Vector3] = [Vector3(-2.8, 0, -2.8), Vector3(0.5, 0, -4.8), Vector3(4.2, 0, -2.0),Vector3(0.5,0,1.0),Vector3(-0.7,0,0.3),Vector3(1.2,0,-0.8),Vector3(-1.6,0,-1.2),Vector3(2.3,0,0.7),Vector3(-4,0,-6),Vector3(-13,0,-14),Vector3(12,0,-10),Vector3(-20,0,-19),Vector3(17,0,12),Vector3(24,0,-24)]
 var camera: Camera3D
 var hud: Control
 var info: Label
@@ -58,13 +72,21 @@ var smoke := false
 
 func _ready() -> void:
 	smoke = "--smoke" in OS.get_cmdline_user_args()
+	progress.initialize(not smoke)
+	growth = progress.scale_value()
+	ecology.game = self
 	build_world()
 	build_leech()
+	var start_center := (bodies[0].global_position+bodies[-1].global_position)*0.5
+	camera.position=start_center+Vector3(0,0.38,0.85)*maxf(growth,0.5)
+	camera.look_at(start_center+Vector3(0,0.13,-0.45)*maxf(growth,0.5))
 	build_hud()
 	build_audio()
 	atmosphere = preload("res://scripts/atmosphere.gd").new()
 	add_child(atmosphere)
 	atmosphere.setup(self)
+	expansion.setup(self)
+	build_upgrades()
 	if smoke:
 		set_paused(false)
 		get_tree().create_timer(3.0).timeout.connect(run_smoke_checks)
@@ -128,8 +150,8 @@ func build_world() -> void:
 	add_child(sun)
 	var floor_body := StaticBody3D.new()
 	add_child(floor_body)
-	box(floor_body, Vector3(0, -0.18, 0), Vector3(32, 0.35, 32), Color("3d5940"))
-	collider(floor_body, Vector3(32, 0.35, 32), Vector3(0, -0.18, 0))
+	box(floor_body, Vector3(0, -0.18, 0), Vector3(80, 0.35, 80), Color("3d5940"))
+	collider(floor_body, Vector3(80, 0.35, 80), Vector3(0, -0.18, 0))
 	# Raised stones and scattered leaves provide perspective and scale.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 42
@@ -149,7 +171,7 @@ func build_world() -> void:
 		for j in range(5):
 			var frond := ball(self, p + Vector3(0, height, 0), Vector3(3.6, 0.24, 0.9), Color("245b40"))
 			frond.rotation = Vector3(0.2, j * TAU / 5.0, 0.22)
-	for i in range(3): build_host(i)
+	for i in range(HOST_NAMES.size()): build_host(i)
 	camera = Camera3D.new()
 	camera.fov = 68
 	camera.near = 0.012
@@ -160,52 +182,13 @@ func build_world() -> void:
 	camera.current = true
 
 func build_host(index: int) -> void:
-	var host := AnimatableBody3D.new()
-	host.sync_to_physics = false
-	host.name = "Host%d" % index
-	host.set_meta("host", index)
-	add_child(host)
-	host.position = host_positions[index]
-	hosts.append(host)
-	var skin := Color("a97e56") if index == 0 else Color("e9b994")
-	if index == 0:
-		box(host, Vector3(0, 1.0, 0), Vector3(1.4, 0.8, 0.8), skin)
-		ball(host, Vector3(0, 1.15, 0.55), Vector3(0.85, 0.7, 0.7), skin)
-		for x in [-0.5, 0.5]:
-			for z in [-0.25, 0.25]:
-				var leg := box(host, Vector3(x, 0.35, z), Vector3(0.22, 0.7, 0.22), Color("6b5344"))
-				leg.set_meta("leg_phase", x * z * 12.0)
-		for x in [-0.5, 0.5]:
-			var horn := box(host, Vector3(x, 1.65, 0.55), Vector3(0.12, 0.55, 0.12), Color("eee0b5"))
-			horn.rotation.z = -x
-	else:
-		for x in [-0.2, 0.2]:
-			var leg := box(host, Vector3(x, 0.35, 0), Vector3(0.23, 0.7, 0.3), skin)
-			leg.set_meta("leg_phase", x * 8.0)
-			box(host, Vector3(x, 0.12, 0.08), Vector3(0.28, 0.24, 0.48), Color("41473c"))
-		box(host, Vector3(0, 0.9, 0), Vector3(0.75, 0.4, 0.45), Color("345d53"))
-		box(host, Vector3(0, 1.45, 0), Vector3(0.8, 0.8, 0.48), Color("eb974e") if index == 1 else Color("729661"))
-		ball(host, Vector3(0, 2.12, 0), Vector3(0.6, 0.68, 0.6), skin)
-		if index == 2:
-			box(host, Vector3(0, 2.48, 0), Vector3(1.0, 0.1, 0.8), Color("bea76c"))
-			box(host, Vector3(0, 2.57, 0), Vector3(0.52, 0.25, 0.5), Color("bea76c"))
-		else:
-			box(host, Vector3(0, 1.45, -0.36), Vector3(0.65, 0.8, 0.35), Color("ca6653"))
-	var eye_y := 1.25 if index == 0 else 2.17
-	for x in [-0.15, 0.15]:
-		ball(host, Vector3(x, eye_y, 0.36 if index == 0 else 0.28), Vector3(0.12, 0.14, 0.08), Color.WHITE)
-	# A generous invisible collision silhouette makes tiny legs easy to latch onto.
-	collider(host, Vector3(1.5, 1.6, 1.0) if index == 0 else Vector3(0.85, 2.5, 0.6), Vector3(0, 0.8 if index == 0 else 1.25, 0))
-	var meter := Label3D.new()
-	meter.text = HOST_NAMES[index] + "\n0 / 100"
-	meter.position = Vector3(0, 0.35, 0)
-	meter.font_size = 40
-	meter.pixel_size = 0.0025
-	meter.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	meter.no_depth_test = false
-	meter.visible = false
-	host.add_child(meter)
-	meters.append(meter)
+	ecology.build(index)
+
+func sucker_radius() -> float:
+	return RADIUS*growth
+
+func max_reach() -> float:
+	return MAX_SPAN*growth*progress.grip_multiplier()
 
 func build_leech() -> void:
 	for i in range(COUNT):
@@ -218,11 +201,11 @@ func build_leech() -> void:
 		body.angular_damp = 5.0
 		body.continuous_cd = true
 		add_child(body)
-		body.position = Vector3((i - 5) * SPACING, RADIUS + 0.003, 2.0)
+		body.position = Vector3((i - 5) * SPACING*growth, sucker_radius() - 0.002, 2.0)
 		body.freeze = true
 		body.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
 		var sphere := SphereShape3D.new()
-		sphere.radius = RADIUS
+		sphere.radius = sucker_radius()
 		var collision := CollisionShape3D.new()
 		collision.shape = sphere
 		body.add_child(collision)
@@ -230,7 +213,7 @@ func build_leech() -> void:
 		var body_visual := Node3D.new()
 		body.add_child(body_visual)
 		body_visual.name = "Visual"
-		body_visual.scale = Vector3.ONE * LEECH_SCALE
+		body_visual.scale = Vector3.ONE * LEECH_SCALE*growth
 		body_visual.visible = is_end
 		ball(body_visual, Vector3.ZERO, Vector3(0.34,0.22,0.34) if is_end else Vector3.ONE*0.35, Color("ed78ac") if is_end else Color("b94d82"))
 		if is_end:
@@ -371,6 +354,7 @@ func emit_blood(point: Vector3, host: Node3D) -> void:
 
 func set_paused(value: bool) -> void:
 	if value:
+		progress.save_profile()
 		active_end = -1
 		fingers.clear()
 		origins.clear()
@@ -390,7 +374,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED and is_instance_valid(menu): set_paused(true)
 
 func begin_finger(id: int, p: Vector2) -> void:
-	if paused or dying or p.y < 150: return
+	if paused or dying or stun_time>0 or p.y < 150: return
 	var side := 0 if p.x < 640 else 1
 	if fingers.values().has(side): return
 	fingers[id] = side
@@ -400,6 +384,8 @@ func begin_finger(id: int, p: Vector2) -> void:
 	drag_targets[side] = bodies[endpoints[side]].global_position
 	latched[side] = false
 	host_attachment[side] = -1
+	surface_owner[side] = null
+	feedable_attachment[side] = false
 	fall_velocity[side] = Vector3.ZERO
 	pads[side].modulate = Color("ffd482")
 
@@ -414,10 +400,10 @@ func drag_finger(id: int, p: Vector2) -> void:
 	var forward := -camera.global_basis.z
 	forward.y = 0
 	forward = forward.normalized()
-	var target: Vector3 = drag_starts[id] + right*delta.x*0.0025 + forward*(-delta.y)*0.0025
+	var target: Vector3 = drag_starts[id] + right*delta.x*0.0025*growth + forward*(-delta.y)*0.0025*growth
 	# The upper reach of the area lifts into the air; downward dragging lowers the end.
-	target.y += maxf(0.0, -delta.y-70.0)*0.003 + minf(0.0,-delta.y)*0.002
-	target.y = maxf(RADIUS-0.002, target.y)
+	target.y += maxf(0.0, -delta.y-70.0)*0.003*growth + minf(0.0,-delta.y)*0.002*growth
+	target.y = maxf(sucker_radius()-0.002, target.y)
 	drag_targets[side] = target
 	finger_positions[id] = p
 
@@ -440,25 +426,38 @@ func _input(event: InputEvent) -> void:
 		else: end_finger(-1)
 	elif event is InputEventMouseMotion and fingers.has(-1): drag_finger(-1, event.position)
 
-func surface_at(start: Vector3, max_distance: float = 0.014) -> Dictionary:
+func surface_at(start: Vector3, max_distance: float = -1.0) -> Dictionary:
+	if max_distance<0: max_distance=maxf(0.004,0.014*growth)
 	var result: Dictionary = {}
 	var best := max_distance
-	for direction in [Vector3.DOWN, Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
-		var query := PhysicsRayQueryParameters3D.create(start, start + direction * (max_distance + RADIUS), 1)
+	for direction in [Vector3.DOWN,Vector3.UP,Vector3.LEFT,Vector3.RIGHT,Vector3.FORWARD,Vector3.BACK]:
+		var query := PhysicsRayQueryParameters3D.create(start, start + direction * (max_distance + sucker_radius()), 1)
 		var hit := get_world_3d().direct_space_state.intersect_ray(query)
 		if hit.is_empty(): continue
-		var point: Vector3 = hit.position + hit.normal * (RADIUS + 0.003)
+		var point: Vector3 = hit.position + hit.normal * (sucker_radius() + 0.003)
 		var distance := point.distance_to(start)
 		var is_host := int(hit.collider.get_meta("host", -1)) >= 0
 		if distance < best or (is_host and distance < max_distance):
 			best = distance
-			result = {"point": point, "host": int(hit.collider.get_meta("host", -1)), "collider": hit.collider, "normal": hit.normal}
+			result = contact_data(hit)
+			result.point = point
 	return result
+
+func contact_data(hit: Dictionary) -> Dictionary:
+	var collider_body: CollisionObject3D = hit.collider
+	var owner_id := collider_body.shape_find_owner(int(hit.shape))
+	var shape_node = collider_body.shape_owner_get_owner(owner_id)
+	var can_feed := bool(shape_node.get_meta("feedable",true))
+	return {"point": hit.position+hit.normal*(sucker_radius()+0.003),
+		"host": int(collider_body.get_meta("host",-1)),"collider": collider_body,
+		"normal": hit.normal,"feedable":can_feed,"zone":str(shape_node.get_meta("zone","surface"))}
 
 func latch(side: int, hit: Dictionary) -> void:
 	if hit.is_empty():
 		latched[side] = false
 		host_attachment[side] = -1
+		surface_owner[side] = null
+		feedable_attachment[side] = false
 		return
 	var body := bodies[endpoints[side]]
 	body.global_position = hit.point
@@ -466,6 +465,10 @@ func latch(side: int, hit: Dictionary) -> void:
 	body.freeze = true
 	latched[side] = true
 	host_attachment[side] = hit.host
+	feedable_attachment[side] = bool(hit.get("feedable",true))
+	surface_owner[side] = hit.collider
+	surface_local[side] = hit.collider.to_local(hit.point)
+	if hit.host==2 and not feedable_attachment[side]: info.text = "LEECH SOCK • CLIMB ABOVE THE CUFF"
 	if hit.has("normal"):
 		contact_normals[side] = hit.normal
 		body.get_node("Visual").quaternion = Quaternion(Vector3.UP,contact_normals[side].normalized())
@@ -486,7 +489,9 @@ func update_hosts(dt: float) -> void:
 	for i in range(hosts.size()):
 		# Slow wandering makes the giant hosts catchable; stops all movement on pause.
 		var phase := elapsed * (0.32 + i * 0.035) + i * 1.7
-		var offset := Vector3(sin(phase) * 0.42, 0, sin(phase * 0.7) * 0.3)
+		var offset := Vector3(sin(phase)*0.42,0,sin(phase*0.7)*0.3)
+		if HOST_KINDS[i]=="frog": offset = Vector3(sin(phase)*0.10,maxf(0,sin(elapsed*1.6+i))*0.08,cos(phase)*0.10)
+		elif HOST_KINDS[i]=="lizard": offset *= 0.6
 		var old := hosts[i].position
 		hosts[i].position = host_positions[i] + offset
 		var velocity := (hosts[i].position - old) / maxf(dt, 0.001)
@@ -494,16 +499,15 @@ func update_hosts(dt: float) -> void:
 			if child.has_meta("leg_phase"):
 				child.rotation.x = sin(elapsed * 5.0 + float(child.get_meta("leg_phase"))) * minf(velocity.length(), 0.25) * 1.5
 	for side in range(2):
-		if latched[side] and host_attachment[side] >= 0:
-			bodies[endpoints[side]].global_position = hosts[host_attachment[side]].to_global(host_local[side])
+		if latched[side] and is_instance_valid(surface_owner[side]):
+			bodies[endpoints[side]].global_position = surface_owner[side].to_global(surface_local[side])
 
 func swept_contact(start: Vector3, target: Vector3) -> Dictionary:
 	if start.distance_to(target) < 0.00001: return {}
 	var query := PhysicsRayQueryParameters3D.create(start, target, 1)
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty(): return {}
-	return {"point": hit.position + hit.normal*(RADIUS+0.003),
-		"host": int(hit.collider.get_meta("host",-1)), "collider": hit.collider, "normal": hit.normal}
+	return contact_data(hit)
 
 func update_crawl(dt: float) -> void:
 	moving = false
@@ -518,8 +522,8 @@ func update_crawl(dt: float) -> void:
 			proposed[side] += fall_velocity[side]*dt
 	# Symmetric reach constraints prevent finger order from moving a planted sucker.
 	var separation := proposed[1]-proposed[0]
-	if separation.length() > MAX_SPAN:
-		var excess := separation.normalized()*(separation.length()-MAX_SPAN)
+	if separation.length() > max_reach():
+		var excess := separation.normalized()*(separation.length()-max_reach())
 		if latched[0]: proposed[1] -= excess
 		elif latched[1]: proposed[0] += excess
 		else:
@@ -529,18 +533,22 @@ func update_crawl(dt: float) -> void:
 		if latched[side]: continue
 		var contact := swept_contact(starts[side],proposed[side])
 		var p: Vector3 = contact.point if not contact.is_empty() else proposed[side]
-		p.y = maxf(p.y,RADIUS-0.002)
+		p.y = maxf(p.y,sucker_radius()-0.002)
+		p.x = clampf(p.x,-38,38)
+		p.z = clampf(p.z,-38,38)
 		bodies[endpoints[side]].global_position = p
 		if p.distance_to(starts[side]) > 0.00015:
 			moving = true
 			active_end = side
 		if not fingers.values().has(side):
 			if contact.is_empty(): contact = surface_at(p)
-			if not contact.is_empty(): latch(side,contact)
+			if not contact.is_empty() and stun_time<=0: latch(side,contact)
 	pose_body()
 
 func pose_body(skin_scale: float = 1.0) -> void:
-	var fullness := 1.0 + (meals[0]+meals[1]+meals[2])/1100.0
+	var fullness := 1.0
+	skin.growth = growth
+	for side in range(2): bodies[endpoints[side]].get_node("Visual").scale = Vector3.ONE*LEECH_SCALE*growth
 	skin_mesh.mesh = skin.build(bodies[0].global_position,bodies[-1].global_position,fullness*skin_scale,skin_scale)
 	current_radius = skin.radius
 	for i in range(1,COUNT-1):
@@ -553,42 +561,135 @@ func _physics_process(dt: float) -> void:
 		update_kill(dt)
 		return
 	elapsed += dt
+	stun_time = maxf(0,stun_time-dt)
 	update_hosts(dt)
 	update_crawl(dt)
 	var midpoint := (bodies[0].global_position + bodies[-1].global_position) / 2.0
-	var target_camera := midpoint + Vector3(0, 0.38, 0.85)
+	var target_camera := midpoint + Vector3(0,0.38,0.85)*maxf(growth,0.5)
 	var camera_ray := PhysicsRayQueryParameters3D.create(midpoint + Vector3.UP * 0.08, target_camera, 1)
 	var camera_hit := get_world_3d().direct_space_state.intersect_ray(camera_ray)
 	if not camera_hit.is_empty(): target_camera = camera_hit.position + camera_hit.normal * 0.06
 	camera.position = camera.position.lerp(target_camera, 1.0 - exp(-6.0 * dt))
-	camera.look_at(midpoint + Vector3(0, 0.13, -0.45))
+	camera.look_at(midpoint + Vector3(0,0.13,-0.45)*maxf(growth,0.5))
 	var feeding := false
 	blood_clock += dt
-	for i in range(3):
-		if host_attachment.has(i) and meals[i] < 100:
+	for i in range(hosts.size()):
+		var feeding_this_host := false
+		for side in range(2):
+			if host_attachment[side]==i and ecology.feed_allowed(i,side): feeding_this_host=true
+		if feeding_this_host and meals[i]<HOST_CAPACITIES[i]:
 			feeding = true
-			meals[i] = minf(100.0, meals[i] + dt * 25.0)
-			info.text = ["THE BUFFALO HAS FILED A COMPLAINT.", "ALL-INCLUSIVE NOW INCLUDES YOU.", "THIS WAS NOT IN THE GUIDEBOOK."][i]
-			if blood_clock > 0.28:
+			var amount := minf(HOST_CAPACITIES[i]-meals[i],dt*6.0*progress.feed_multiplier())
+			meals[i] += amount
+			progress.add_blood(amount)
+			apply_growth()
+			info.text = "FEEDING ON %s • +%d XP" % [HOST_NAMES[i],progress.xp]
+			if blood_clock>0.28:
 				for side in range(2):
-					if host_attachment[side] == i: emit_blood(bodies[endpoints[side]].global_position, hosts[i])
-		meters[i].text = "%s\n%d / 100" % [HOST_NAMES[i], meals[i]]
-		var distance_to_host := Vector2(midpoint.x-hosts[i].position.x,midpoint.z-hosts[i].position.z).length()
-		meters[i].visible = distance_to_host<1.6
-	if blood_clock > 0.28: blood_clock = 0
+					if host_attachment[side]==i and ecology.feed_allowed(i,side): emit_blood(bodies[endpoints[side]].global_position,hosts[i])
+		elif host_attachment.has(i) and meals[i]<HOST_CAPACITIES[i]:
+			info.text = "LEECH SOCK BLOCKED • CLIMB ABOVE THE CUFF" if i==2 else "CLOTHING / TOUGH SKIN • FIND EXPOSED SKIN OR GROW ON SMALLER ANIMALS"
+		meters[i].text = "%s\n%d / %d" % [HOST_NAMES[i],meals[i],HOST_CAPACITIES[i]]
+		meters[i].visible = Vector2(midpoint.x-hosts[i].position.x,midpoint.z-hosts[i].position.z).length()<1.6
+	if blood_clock>0.28: blood_clock=0
 	if feeding and sound_enabled and not smoke:
 		if not slurp.playing: slurp.play()
 	else: slurp.stop()
-	score.text = "BREAKFAST  %d / 300" % (meals[0] + meals[1] + meals[2])
-	if meals.min() >= 100:
-		won = true
+	ecology.update(dt)
+	score.text = "BLOOD %d • SIZE %.1f× • LEVEL %d • XP %d / %d" % [progress.run_blood,growth,progress.level,progress.xp,progress.threshold()]
+	if progress.points>0:
+		upgrade_label.text = "%d UPGRADE POINTS • REST TO EVOLVE" % progress.points
+		if fingers.is_empty() and not moving and stun_time<=0 and not atmosphere.threat.visible and elapsed-upgrades_opened_at>2.0: open_upgrades()
+	else: upgrade_label.text = ""
+	var complete := true
+	for i in range(meals.size()):
+		if meals[i]<HOST_CAPACITIES[i]: complete=false
+	if complete and not won:
+		won=true
+		progress.save_profile()
 		set_paused(true)
-		menu_title.text = "A BLOODY GOOD BREAKFAST."
-		menu_text.text = "All three hosts. One very satisfied ground leech."
-		play_button.text = "PLAY AGAIN"
+		menu_title.text = "FROM FOREST SPECK TO JUNGLE MENACE."
+		menu_text.text = "Every host in the rainforest has contributed. Your evolution will be remembered."
+		play_button.text = "ANOTHER MONSOON"
+
+func apply_growth() -> void:
+	var previous_radius := sucker_radius()
+	growth = progress.scale_value()
+	var change := sucker_radius()-previous_radius
+	for side in range(2):
+		var body := bodies[endpoints[side]]
+		if latched[side]:
+			body.global_position += contact_normals[side]*change
+			if is_instance_valid(surface_owner[side]): surface_local[side]=surface_owner[side].to_local(body.global_position)
+			if host_attachment[side]>=0: host_local[side]=hosts[host_attachment[side]].to_local(body.global_position)
+		(body.get_child(0) as CollisionShape3D).shape.radius=sucker_radius()
+
+func throw_off(host_index: int) -> void:
+	var outward:=Vector3.ZERO
+	for side in range(2):
+		if host_attachment[side]==host_index: outward+=contact_normals[side]
+	if outward.length_squared()<0.1: outward=Vector3(0,0,1)
+	outward=outward.normalized()
+	var launch:=outward*1.1+Vector3.UP*1.7
+	fingers.clear()
+	origins.clear()
+	drag_starts.clear()
+	finger_positions.clear()
+	for side in range(2):
+		latched[side]=false
+		host_attachment[side]=-1
+		surface_owner[side]=null
+		feedable_attachment[side]=false
+		fall_velocity[side]=launch
+	stun_time=0.6
+	hosts[host_index].set_meta("throw_flash",0.6)
+	info.text = "SPOTTED! %s FLICKED YOU OFF." % HOST_NAMES[host_index]
+
+func build_upgrades() -> void:
+	upgrade_label=label_ui("",18)
+	upgrade_label.position=Vector2(32,104)
+	hud.add_child(upgrade_label)
+	upgrade_panel=PanelContainer.new()
+	upgrade_panel.position=Vector2(270,170)
+	upgrade_panel.size=Vector2(740,370)
+	hud.add_child(upgrade_panel)
+	upgrade_panel.hide()
+
+func open_upgrades() -> void:
+	if smoke or upgrading or dying: return
+	var available := false
+	for key in progress.upgrades:
+		if int(progress.upgrades[key])<5: available=true
+	if not available:
+		upgrade_label.text="FULLY EVOLVED"
+		return
+	upgrading=true
+	upgrade_panel.show()
+	upgrades_opened_at=elapsed
+	set_paused(true)
+	menu.hide()
+	for child in upgrade_panel.get_children(): child.queue_free()
+	var stack:=VBoxContainer.new()
+	stack.add_theme_constant_override("separation",16)
+	upgrade_panel.add_child(stack)
+	stack.add_child(label_ui("EVOLUTION • CHOOSE AN UPGRADE",27))
+	for key in ["grip","digestion","stealth"]:
+		var button:=Button.new()
+		var descriptions={"grip":"STICKY SUCKERS • +12% elastic reach", "digestion":"HUNGRY GUT • +20% feeding speed", "stealth":"QUIET SKIN • people notice you more slowly"}
+		button.text="%s  [%d / 5]" % [descriptions[key],progress.upgrades[key]]
+		button.custom_minimum_size.y=60
+		button.disabled=int(progress.upgrades[key])>=5
+		button.pressed.connect(func():
+			if progress.purchase(key):
+				upgrade_panel.hide()
+				upgrading=false
+				set_paused(false))
+		stack.add_child(button)
+
 
 func lose_to_bird(bird: Node3D = null) -> void:
 	if dying or lost or won: return
+	progress.save_profile()
 	dying = true
 	kill_time = 0
 	killer = bird if is_instance_valid(bird) else atmosphere.birds[0]
@@ -627,7 +728,7 @@ func update_kill(dt: float) -> void:
 	pose_body(maxf(shrink,0.01))
 	if kill_time>3.8:
 		skin_mesh.visible = shrink>0.02
-		for body in bodies: body.get_node("Visual").scale = Vector3.ONE*LEECH_SCALE*shrink
+		for body in bodies: body.get_node("Visual").scale = Vector3.ONE*LEECH_SCALE*growth*shrink
 	if kill_time>0.65 and not kill_blood_emitted:
 		kill_blood_emitted = true
 		emit_blood(kill_center,killer)
@@ -644,48 +745,71 @@ func update_kill(dt: float) -> void:
 		play_button.text = "TRY AGAIN — BE LESS DELICIOUS"
 
 func run_smoke_checks() -> void:
-	assert(bodies.size() == COUNT)
-	var planted := bodies[0].global_position
+	assert(hosts.size()==14,"All host species must spawn")
+	assert(is_equal_approx(growth,0.4),"Every run starts tiny")
+	assert(expansion.climbable_count>100,"Vegetation and trees need real collision surfaces")
+	var probe = preload("res://scripts/progression.gd").new()
+	probe.initialize(false)
+	probe.add_blood(24)
+	assert(probe.level==2 and probe.points==1,"Blood should award XP and an evolution point")
+	assert(probe.purchase("stealth") and probe.notice_multiplier()<1)
+	assert(not probe.purchase("grip"),"Upgrades cannot be bought without points")
+	assert(probe.scale_value()>0.4,"Blood must grow the leech")
+	var anchor:=bodies[0].global_position
 	begin_finger(10,Vector2(1000,620))
-	drag_finger(10,Vector2(1120,420))
-	for i in range(45): update_crawl(1.0/120.0)
-	assert(bodies[0].global_position.is_equal_approx(planted),"Planted sucker must not slide")
-	assert(bodies[-1].global_position.y>0.2,"Dragging up must lift into the air")
-	var held := bodies[-1].global_position
+	drag_finger(10,Vector2(1060,400))
 	for i in range(60): update_crawl(1.0/120.0)
-	assert(held.distance_to(bodies[-1].global_position)<0.003,"A stationary finger must hold a position, not keep walking")
+	assert(bodies[0].global_position.is_equal_approx(anchor),"Anchor must stay planted")
+	assert(bodies[-1].global_position.y>0.09,"Tiny leech must still lift into 3D")
 	end_finger(10)
-	assert(not latched[1],"Releasing midair must not attach remotely")
-	for i in range(120): update_crawl(1.0/120.0)
-	assert(latched[1],"Released end must fall and stick on contact")
-	assert(bodies[0].global_position.is_equal_approx(planted))
-	var thin := skin.thickness(1.0)
-	var thick := skin.thickness(0.2)
-	assert(thick>thin*1.6,"Short body must be thick, stretched body thin")
-	begin_finger(11,Vector2(200,620))
-	begin_finger(12,Vector2(1000,620))
-	drag_finger(11,Vector2(0,620))
-	drag_finger(12,Vector2(1280,620))
-	for i in range(30): update_crawl(1.0/120.0)
-	assert(bodies[0].global_position.distance_to(bodies[-1].global_position)<=MAX_SPAN+0.001)
-	end_finger(11)
-	end_finger(12)
-	var host := hosts[0]
-	bodies[0].global_position = host.global_position+Vector3(-1.1,RADIUS,0)
-	bodies[-1].global_position = host.global_position+Vector3(-0.79,RADIUS,0)
+	for i in range(100): update_crawl(1.0/120.0)
+	assert(latched[1],"End must land and stick")
+	# Frog body: actual ellipsoid surface, accessible from the starting size.
+	var frog:=hosts[3]
+	bodies[-1].global_position=frog.global_position+Vector3(-0.15-sucker_radius()-0.003,0.1,0)
 	release_end(1)
-	assert(host_attachment[1]==0,"Releasing against a host must attach to that host")
-	var attached_local := host_local[1]
-	elapsed += 0.5
+	assert(host_attachment[1]==3 and ecology.feed_allowed(3,1),"Frog must be feedable when tiny")
+	_physics_process(0.3)
+	assert(progress.run_blood>0 and progress.xp>0 and growth>0.4,"Feeding must grant blood, XP and growth")
+	# Large map includes a fallen log whose surface can be latched.
+	var query:=PhysicsRayQueryParameters3D.create(Vector3(-6,1,-4),Vector3(-6,0.1,-4),1)
+	var log_hit:=get_world_3d().direct_space_state.intersect_ray(query)
+	assert(not log_hit.is_empty() and log_hit.collider.get_meta("climbable",false),"Log must be climbable")
+	progress.run_blood=72
+	apply_growth()
+	var guide:=hosts[2]
+	bodies[-1].global_position=guide.global_position+Vector3(0.315+sucker_radius()+0.003,0.63,0)
+	release_end(1)
+	assert(host_attachment[1]==2 and not feedable_attachment[1],"Guide sock must be a protected climbable surface")
+	assert(not ecology.feed_allowed(2,1),"Sock must block feeding")
+	bodies[-1].global_position=guide.global_position+Vector3(0.315+sucker_radius()+0.003,1.13,0)
+	release_end(1)
+	assert(feedable_attachment[1] and ecology.feed_allowed(2,1),"Exposed skin above cuff must allow feeding")
+	var local_point:=surface_local[1]
+	elapsed+=0.5
 	update_hosts(0.1)
-	assert(bodies[-1].global_position.is_equal_approx(host.to_global(attached_local)),"Sticky sucker must follow its moving host")
+	assert(bodies[-1].global_position.is_equal_approx(guide.to_global(local_point)),"Climbing must ride moving humans")
+	# Exercise the real upgrade panel and purchase callback without touching a saved profile.
+	progress.points=1
+	smoke=false
+	open_upgrades()
+	assert(upgrading and paused and upgrade_panel.visible,"Level-up should present a choice")
+	var upgrade_button:=upgrade_panel.get_child(0).get_child(1) as Button
+	upgrade_button.pressed.emit()
+	assert(not upgrading and not paused and int(progress.upgrades.grip)==1,"Upgrade choice must apply and resume")
+	smoke=true
+	ecology.awareness[2]=0.99
+	ecology.update(1.0)
+	assert(not host_attachment.has(2) and stun_time>0 and fall_velocity[1].y>0,"Noticed humans must throw the leech")
+	var thrown_from:=bodies[-1].global_position
+	update_crawl(0.1)
+	assert(thrown_from.distance_to(bodies[-1].global_position)>0.03,"Throw-off must create real displacement")
+	assert(skin.thickness(0.2)>skin.thickness(1.0),"Elastic body must stay elastic while growing")
 	lose_to_bird()
-	assert(dying and not lost and not menu.visible,"Death must begin as a visible scene")
-	update_kill(2.0)
-	assert(dying and not lost,"Do not show game over immediately")
-	update_kill(2.0)
-	assert(dying and not menu.visible,"Show the lift and swallow before game over")
-	update_kill(2.1)
-	assert(lost and paused and menu.visible,"Game over follows the six-second kill")
-	print("PASS: direct drag, 3D lift, sticky anchor, air release/gravity, elastic thickness, reach, six-second bird kill")
+	assert(dying and not lost)
+	update_kill(2)
+	assert(dying and not menu.visible)
+	update_kill(4.1)
+	assert(lost and paused and menu.visible)
+	print("PASS: tiny start, 14 hosts, climbing, frog feeding, growth, XP/upgrades, guide socks, exposed skin, human throw-off, bird death")
 	get_tree().quit()

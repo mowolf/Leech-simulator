@@ -61,3 +61,21 @@ The desktop Compatibility renderer and iOS Mobile/Metal renderer share these eff
 A successful attack now plays for **six seconds** before the game-over menu: two pecks, lifting/stretching the leech, swallowing, and a final close camera hold. Input and other bird attacks are disabled during the scene. The player can retry only once it finishes. Bird warnings and the stillness escape mechanic remain; a held but stationary endpoint does not count as crawling.
 
 TestFlight signing/upload reuses the successful build runner, avoiding a second `xcode-27` queue allocation. The trusted-main-branch upload gate and existing secret names are unchanged.
+
+## Expanded rainforest and evolution
+
+The map is **80×80 metres** (6.25× the original ground area), with denser plants, mossy bark/stone shaders, frog pools, stepping rocks and fallen logs. Trees, vines, large plants, logs and rocks have collision surfaces that the suckers can attach to. Decorative instanced ground foliage remains visual. The two direct drag areas are unchanged: drag higher to climb, release against a surface to anchor.
+
+There are **14 hosts** across the forest: two buffalo, a tourist, the guide, frogs, geckos/lizards and wild pigs. Actual body-part collision shapes replace the large host boxes. Exposed skin feeds; boots, clothing and horns do not. The guide wears high **leech socks** with a protected cuff: climb above it to exposed knee/arm/head skin before feeding. Moving hosts carry attached suckers.
+
+Each run starts at **0.4× size**. Small frogs/lizards can be fed on immediately; larger hosts require growth before their skin can be pierced. Blood increases body length/thickness, sucker size, reach and camera distance gradually, up to 1.7×. Every unit of blood also earns XP. Level-ups award evolution points and offer a paused choice when you rest outside a bird warning:
+
+- **Sticky Suckers**: +12% elastic reach per rank.
+- **Hungry Gut**: +20% feeding speed per rank.
+- **Quiet Skin**: slower human awareness per rank.
+
+Each upgrade has five ranks. XP, levels, unspent points and upgrades save locally in `user://leech_profile.cfg` on upgrades, pause/backgrounding and defeat. A fresh run resets size/blood and host meals, while upgrades persist. There are no purchases or network accounts. The smoke test uses a nonpersistent profile.
+
+Humans accumulate awareness while you are attached, faster if you move or grow large. A warning appears before they notice fully; once noticed, they flick you outward with a short airborne recovery. Detaching lets awareness fall. Stealth delays detection. A run's feast completes only after all 14 hosts are drained, allowing continued exploration and growth beyond the old three-host goal.
+
+Implementation: `progression.gd` owns XP, growth, purchases and local saves; `host_ecology.gd` owns anatomy, protected surfaces, species and human awareness; `world_expansion.gd` installs climbable surfaces and landmarks. The smoke test checks tiny spawning, all species, real frog feeding, growth/XP/upgrades, log collision, sock protection, exposed-skin feeding, moving-host anchors and throw-off, plus the retained bird death sequence.

@@ -6,14 +6,15 @@ const RINGS := 25
 const SIDES := 12
 var centerline: PackedVector3Array
 var radius := BASE_RADIUS
+var growth := 1.0
 
 func thickness(length_value: float) -> float:
-	return clampf(BASE_RADIUS * sqrt(REST_LENGTH / maxf(length_value, 0.12)), 0.022, 0.065)
+	return clampf(BASE_RADIUS*growth*sqrt(REST_LENGTH*growth/maxf(length_value,0.12*growth)),0.022*growth,0.065*growth)
 
 func build(a: Vector3, b: Vector3, fullness: float = 1.0, curl_scale: float = 1.0) -> ArrayMesh:
 	centerline = PackedVector3Array()
 	var span := a.distance_to(b)
-	var arch := clampf((REST_LENGTH - span) * 0.27, 0.005, 0.10)*curl_scale
+	var arch := clampf((REST_LENGTH*growth-span)*0.27,0.005*growth,0.10*growth)*curl_scale
 	for i in range(RINGS):
 		var u := float(i) / (RINGS - 1)
 		centerline.append(a.lerp(b, u) + Vector3.UP * sin(u * PI) * arch)

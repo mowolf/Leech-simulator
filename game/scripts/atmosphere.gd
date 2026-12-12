@@ -44,7 +44,7 @@ func configure_lighting() -> void:
 			sky_light.directional_shadow_max_distance = 28.0
 			sky_light.shadow_bias = 0.04
 		# The first mesh of the floor is its visible mud surface.
-		if child is StaticBody3D:
+		if child is StaticBody3D and not child is AnimatableBody3D:
 			for surface in child.get_children():
 				if surface is MeshInstance3D:
 					var mat := ShaderMaterial.new()
@@ -90,21 +90,21 @@ func plant_forest() -> void:
 	var instances := MultiMesh.new()
 	instances.transform_format = MultiMesh.TRANSFORM_3D
 	instances.mesh = leaf
-	instances.instance_count = 900
+	instances.instance_count = 2600
 	batch.multimesh = instances
 	batch.material_override = leaves_material
 	batch.visibility_range_end = 20.0
 	add_child(batch)
-	for i in range(900):
-		var p := Vector3(rng.randf_range(-14,14), 0.0, rng.randf_range(-14,8))
+	for i in range(2600):
+		var p := Vector3(rng.randf_range(-36,36), 0.0, rng.randf_range(-36,32))
 		# Keep the spawn patch and main approach readable while framing the path.
 		if absf(p.x) < 0.9 and p.z > -1.0 and p.z < 3.0: p.x += 1.8
 		var size_value := rng.randf_range(0.18,0.75)
 		var basis := Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3.ONE*size_value)
 		instances.set_instance_transform(i,Transform3D(basis,p))
 	# Fern rosettes and banana plants, including foreground framing foliage.
-	for i in range(34):
-		var center := Vector3(rng.randf_range(-9,9),0,rng.randf_range(-10,5))
+	for i in range(70):
+		var center := Vector3(rng.randf_range(-32,32),0,rng.randf_range(-34,30))
 		if absf(center.x)<1 and center.z>0: center.x += 2
 		for j in range(7):
 			var fern := MeshInstance3D.new()
@@ -115,8 +115,8 @@ func plant_forest() -> void:
 			fern.rotation = Vector3(0.6, j*TAU/7.0,0)
 			fern.scale = Vector3(0.6,0.6,0.6) if i%3 else Vector3(1.3,1.7,1.3)
 	# Buttress-root trees and hanging vines break up the old uniform palm silhouettes.
-	for i in range(20):
-		var p := Vector3(rng.randf_range(-13,13),0,rng.randf_range(-14,4))
+	for i in range(65):
+		var p := Vector3(rng.randf_range(-35,35),0,rng.randf_range(-36,32))
 		if absf(p.x)<5 and p.z>-7: p.x += 6 if p.x>=0 else -6
 		var height := rng.randf_range(5,8)
 		var trunk := CylinderMesh.new()
@@ -231,7 +231,7 @@ func build_overlay() -> void:
 	game.menu.add_theme_stylebox_override("panel",menu_style)
 	game.menu_title.text = "SMALL APPETITE. VERY LARGE CONSEQUENCES."
 	game.menu_title.add_theme_font_size_override("font_size",25)
-	game.menu_text.text = "Monsoon season. Every leaf hides a giant.\n\nDrag each end directly within its side of the screen.\nDrag higher to lift. Release on contact to stick.\nBirds hunt movement. Hold still when a bird watches."
+	game.menu_text.text = "Monsoon season. Every leaf hides a giant.\n\nStart tiny: feed on frogs and lizards to grow.\nDrag higher to climb plants, bark and animal skin.\nGuide socks block bites; people flick off noticed leeches."
 
 func build_ambience() -> void:
 	rain_audio = AudioStreamPlayer.new()
