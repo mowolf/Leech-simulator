@@ -231,7 +231,7 @@ func build_overlay() -> void:
 	game.menu.add_theme_stylebox_override("panel",menu_style)
 	game.menu_title.text = "SMALL APPETITE. VERY LARGE CONSEQUENCES."
 	game.menu_title.add_theme_font_size_override("font_size",25)
-	game.menu_text.text = "Monsoon season. Every leaf hides a giant.\n\nAlternate your two suckers to crawl toward breakfast.\nBirds hunt movement. Release BOTH pads and stay still\nwhen the warning appears. Still leeches are boring leeches."
+	game.menu_text.text = "Monsoon season. Every leaf hides a giant.\n\nDrag each end directly within its side of the screen.\nDrag higher to lift. Release on contact to stick.\nBirds hunt movement. Hold still when a bird watches."
 
 func build_ambience() -> void:
 	rain_audio = AudioStreamPlayer.new()
@@ -268,13 +268,17 @@ func _physics_process(dt: float) -> void:
 		previous_flash = game.elapsed
 		flash_time = 0.65
 	sky_light.light_energy = 0.75 + flash_time*0.5
+	if game.dying:
+		warnings.text = "THE FOREST HAS OTHER PLANS."
+		vignette.set_shader_parameter("danger",1.0)
+		return
 	update_birds(dt,center)
 
 func update_birds(dt: float, center: Vector3) -> void:
 	var highest_attention := 0.0
 	var hunting := false
 	var diving := false
-	var moving: bool = game.active_end >= 0
+	var moving: bool = game.moving
 	for i in range(birds.size()):
 		var bird := birds[i]
 		var brain: RefCounted = brains[i]
@@ -302,7 +306,7 @@ func update_birds(dt: float, center: Vector3) -> void:
 		bird.get_node("LeftWing").rotation.z = sin(game.elapsed*16)*0.55
 		bird.get_node("RightWing").rotation.z = -sin(game.elapsed*16)*0.55
 		if eaten:
-			game.lose_to_bird()
+			game.lose_to_bird(bird)
 			return
 	threat.visible = hunting
 	threat.value = highest_attention

@@ -28,3 +28,5 @@ Use a key/account with access to this app and permission for cloud-managed distr
 The private key is written to a mode-restricted temporary directory and removed by an EXIT trap even when archive/export fails. Key material is never committed. The game uses no special entitlements or app extensions, so it needs none of Peaker's HealthKit entitlement handling. Godot's generated Xcode project supplies its engine libraries. Keep editor and export templates at the exact same version.
 
 After upload, wait for Apple processing, complete any required TestFlight beta metadata, and assign testers in App Store Connect. Upload success does not mean Apple has completed processing or approved external testing.
+
+The TestFlight archive/sign/upload step now runs on the same runner after the native build, avoiding the separate-runner queue cancellation seen in build 10. Only trusted main-branch pushes or explicitly enabled main-branch manual runs expose signing secrets to that step.

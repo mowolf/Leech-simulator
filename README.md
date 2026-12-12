@@ -13,21 +13,19 @@ godot --path game
 
 ## Controls
 
-Choose **Enter the jungle**. Hold the lower-left thumb zone to release/control the tail, or the lower-right zone for the head. Aim away from the initial finger position to request a stroke. One sucker remains planted while the other reaches, with a visible belly arch during contraction. Hold both pads to alternate head and tail automatically. Release the pads to rest and feed. A stroke finishes by attaching to the collision surface; there is no continuous sliding velocity. Yellow indicates a latched sucker.
+There are only **two direct drag areas** during play: left for the tail, right for the head. Touch an area to pick up that sucker. Drag to place it; dragging higher lifts it into the air, and dragging downward lowers it. A stationary finger holds the endpoint in place. There is no joystick velocity or automatic stepping.
 
-The input uses Godot screen-touch IDs directly. Each finger retains its endpoint even if it crosses the center line. Large thumb zones avoid tapping tiny moving body parts. Mouse dragging controls one endpoint for desktop testing. Escape pauses; R restarts. App backgrounding clears touch ownership and pauses.
+Release an end against a surface to stick. Releasing in midair leaves it free to fall and attach on contact; it does not attach to distant surfaces. A planted sucker stays fixed, including in the local coordinates of a moving host. Pull the other end outward to stretch the leech thin, or bring it close to contract into a thicker body. Simultaneous fingers retain separate endpoint ownership and share a symmetric maximum-reach constraint.
 
-Feed on all three hosts to complete breakfast. Each host supplies up to 100 points. Only a sucker explicitly attached to the host awards blood.
+The initial/resume screen and game-over retry button are lifecycle controls; pause, sound, gore, restart and keyboard gameplay controls have been removed from the play HUD. Backgrounding releases finger ownership and pauses the game.
 
 ## Engine and physics
 
-- True 3D perspective camera with smooth follow, directional lighting, shadows, modeled hosts and jungle scenery.
-- Eleven small collision bodies form the leech. An alternating kinematic stride solver keeps one sucker planted, eases the free end through an arc, and poses the intermediate segments into a contraction arch. Godot collision queries place the sucker onto real ground/host surfaces.
-- Leech size is about one quarter of the original, and a close, low follow camera brings the action down to the forest floor. The camera checks for obstruction by hosts. Physics updates run at 120 Hz with interpolation.
-- Hosts wander with animated leg movement. Attached suckers store host-local coordinates and ride along with their host.
-- Feeding creates blood droplets, small fleshy wound clots, and bounded ground pools. Wounds follow the host. Wet suction sounds play while feeding; attachment has its own pop. **Blood** and **Sound** toggles are in the HUD. Samples are original deterministic synthesis; regenerate with `python3 scripts/generate-audio.py`.
-- Native iOS uses Godot's Mobile renderer and Metal. Desktop uses the Compatibility renderer to support software-rendered Cloud previews.
-- Scene: `game/jungle.tscn`; world, controls and physics: `game/scripts/jungle.gd`.
+- Godot 4.7.2, native iOS Mobile/Metal and desktop Compatibility rendering.
+- A continuous, slightly flattened mesh gives the leech a tongue-like body rather than a chain of visible spheres. Its radius varies inversely with the square root of centerline length, keeping approximate volume as it stretches and contracts.
+- Endpoint position smoothing, gravity for released ends, Godot surface sweeps/contact queries and exact moving-host anchors implement the sticky manipulation model.
+- `game/scripts/elastic_skin.gd` builds the elastic skin; `game/shaders/leech_skin.gdshader` adds wet shading and fine body ribbing.
+- `game/scripts/jungle.gd` manages direct finger ownership, contacts, feeding, camera and the six-second bird death scene.
 
 ## Test
 
@@ -36,7 +34,7 @@ godot --headless --path game --editor --import --quit
 godot --headless --path game -- --smoke
 ```
 
-The smoke test checks a stationary planted sucker, a raised belly, end-of-stroke latching, repeated alternating strides with two held pads, moving-host transport, feeding, blood emission, loaded audio samples, and pause behavior. It exits nonzero on timeout/failure. This ran successfully on Linux with Godot 4.7.2. Rendered 3D gameplay was also inspected locally. Device feel, thermal performance, and iOS export require native/device validation.
+The smoke test checks a planted anchor, direct lift, a stationary held target, midair release/gravity, attachment on contact, elastic thickness, symmetric maximum reach, moving-host anchors, and the six-second death/game-over timing. It exits nonzero on timeout/failure. This ran successfully on Linux with Godot 4.7.2. Rendered 3D gameplay was also inspected locally. Device feel, thermal performance, and iOS export require native/device validation.
 
 ## iOS / TestFlight
 
@@ -46,7 +44,7 @@ See [signing setup](docs/SIGNING.md). Existing secret names and bundle ID remain
 
 ## Current scope
 
-This is the first playable 3D engine build: wandering stylized hosts, one jungle clearing, anchored crawling, blood effects and suction audio, feeding, pause/restart, and two-finger controls. Further art polish, broader accessibility, and on-device gait/camera tuning remain. Godot is MIT licensed; attribution is bundled in `game/assets/GODOT_LICENSE.txt`.
+This is the first playable 3D engine build: wandering stylized hosts, one jungle clearing, direct elastic manipulation, blood effects and suction audio, feeding, pause/restart, and two-finger controls. Further art polish, broader accessibility, and on-device gait/camera tuning remain. Godot is MIT licensed; attribution is bundled in `game/assets/GODOT_LICENSE.txt`.
 
 ## Monsoon atmosphere and predators
 
@@ -57,3 +55,9 @@ Two hunting birds patrol overhead. Crawling in detection range starts an amber *
 `game/scripts/atmosphere.gd` owns weather, vegetation, styling, audio and bird presentation. `game/scripts/bird_brain.gd` contains deterministic detection/attack/retreat logic. `game/shaders/` contains ground, foliage and vignette shading. The smoke test covers attraction, stillness escape, dive cancellation and defeat as well as the existing crawl/feeding checks. Rain and bird sounds are original synthesized samples generated by `scripts/generate-audio.py`.
 
 The desktop Compatibility renderer and iOS Mobile/Metal renderer share these effects; the design avoids volumetric fog, SSAO, and expensive screen-space effects. A headless smoke test verifies logic/resource loading; final appearance and performance still need rendered/device review.
+
+## Bird kill sequence
+
+A successful attack now plays for **six seconds** before the game-over menu: two pecks, lifting/stretching the leech, swallowing, and a final close camera hold. Input and other bird attacks are disabled during the scene. The player can retry only once it finishes. Bird warnings and the stillness escape mechanic remain; a held but stationary endpoint does not count as crawling.
+
+TestFlight signing/upload reuses the successful build runner, avoiding a second `xcode-27` queue allocation. The trusted-main-branch upload gate and existing secret names are unchanged.

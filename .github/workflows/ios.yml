@@ -40,6 +40,28 @@ jobs:
           xcodebuild build -project build/ios/LeechSimulator.xcodeproj -scheme LeechSimulator \
             -configuration Debug -destination 'generic/platform=iOS' \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
+      - name: Archive, sign and upload to TestFlight
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.testflight))
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'com.mowolf.leech-simulator' }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          missing=''
+          for name in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY; do
+            if [[ -z "${!name}" ]]; then missing="$missing $name"; fi
+          done
+          if [[ -n "$missing" ]]; then
+            echo "::warning::TestFlight skipped; missing:$missing. See docs/SIGNING.md."
+            echo 'TestFlight skipped: signing secrets are not configured.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Reuse this runner; the previous second allocation timed out in queue.
+          bash scripts/export-ios.sh
+          bash scripts/testflight.sh
       - name: Save build log
         if: always()
         uses: actions/upload-artifact@v4
@@ -50,45 +72,3 @@ jobs:
             ${{ runner.temp }}/godot-export.log
           if-no-files-found: ignore
           retention-days: 5
-  testflight:
-    name: TestFlight
-    needs: build
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.testflight))
-    runs-on: xcode-27
-    timeout-minutes: 45
-    env:
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-      ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
-      BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'com.mowolf.leech-simulator' }}
-      BUILD_NUMBER: ${{ github.run_number }}
-    steps:
-      - name: Check signing configuration
-        id: signing
-        run: |
-          missing=''
-          for name in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY; do
-            if [[ -z "${!name}" ]]; then missing="$missing $name"; fi
-          done
-          if [[ -n "$missing" ]]; then
-            echo "::warning::TestFlight skipped; missing:$missing. See docs/SIGNING.md."
-            echo 'ready=false' >> "$GITHUB_OUTPUT"
-            echo 'TestFlight skipped: signing secrets are not configured. See docs/SIGNING.md.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo 'ready=true' >> "$GITHUB_OUTPUT"
-          fi
-      - uses: actions/checkout@v4
-        if: steps.signing.outputs.ready == 'true'
-      - name: Select Xcode 27
-        if: steps.signing.outputs.ready == 'true'
-        run: bash scripts/select-xcode.sh
-      - name: Install Godot and iOS export templates
-        if: steps.signing.outputs.ready == 'true'
-        run: bash scripts/install-godot.sh
-      - name: Export Godot iOS project
-        if: steps.signing.outputs.ready == 'true'
-        run: bash scripts/export-ios.sh
-      - name: Archive, sign and upload
-        if: steps.signing.outputs.ready == 'true'
-        run: bash scripts/testflight.sh
