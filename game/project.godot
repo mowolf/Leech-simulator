@@ -2,18 +2,22 @@ config_version=5
 
 [application]
 config/name="Leech, Please."
-config/version="0.2.0"
+config/version="0.3.0"
 run/main_scene="res://jungle.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
 config/icon="res://assets/icon.png"
+run/max_fps=60
 
 [display]
 window/size/viewport_width=1280
 window/size/viewport_height=720
 window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
 window/handheld/orientation=0
 
 [rendering]
+lights_and_shadows/directional_shadow/size.mobile=2048
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile=1
 textures/vram_compression/import_etc2_astc=true
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="mobile"
@@ -22,10 +26,21 @@ textures/default_filters/use_nearest_mipmap_filter=false
 environment/defaults/default_clear_color=Color(0.04,0.12,0.13,1)
 
 [physics]
-common/physics_ticks_per_second=120
-common/physics_interpolation=true
+common/physics_ticks_per_second=60
+common/max_physics_steps_per_frame=4
+common/physics_interpolation=false
 3d/default_gravity=9.8
 
 [input_devices]
 pointing/emulate_mouse_from_touch=false
 pointing/emulate_touch_from_mouse=false
+
+[shader_globals]
+leech_pos={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+leech_size={
+"type": "float",
+"value": 0.4
+}

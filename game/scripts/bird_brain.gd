@@ -1,47 +1,36 @@
 extends RefCounted
-## Detection deliberately uses player crawling, never camera, rain, or host motion.
-enum State { PATROL, WATCHING, DIVING, RETREAT }
-var state: State = State.PATROL
-var attention := 0.0
-var still_time := 0.0
-var dive_time := 0.0
-var retreat_time := 0.0
+## Bird attack timing. A shadow tracks movement, locks, then strikes. Dodge the lock or freeze early.
+enum State { AWAY, STALK, LOCK, STRIKE, RETREAT }
+const STALK_TIME := 2.4
+const LOCK_TIME := 0.75
+const STRIKE_TIME := 0.22
+const FREEZE_TIME := 0.9
+var state: State = State.AWAY
+var clock := 0.0
+var still := 0.0
 
-func advance(dt: float, moving: bool, in_range: bool) -> bool:
-	if state == State.RETREAT:
-		retreat_time += dt
-		if retreat_time > 4.0:
-			state = State.PATROL
-			attention = 0.0
-			still_time = 0.0
-		return false
-	if not in_range:
-		attention = maxf(0.0, attention - dt * 2.0)
-		if state != State.PATROL: retreat()
-		return false
-	if moving:
-		still_time = 0.0
-		attention += dt
-	else:
-		still_time += dt
-		attention = maxf(0.0, attention - dt * 2.0)
-	if state == State.PATROL and moving:
-		state = State.WATCHING
-	if (state == State.WATCHING or state == State.DIVING) and still_time >= 0.65:
-		retreat()
-		return false
-	if state == State.WATCHING and attention >= 1.8:
-		state = State.DIVING
-		dive_time = 0.0
-		return false
-	if state == State.DIVING:
-		dive_time += dt
-		# A full warning plus a visible swoop gives the player time to stop.
-		return dive_time >= 1.25 and moving
+func begin() -> void:
+	go(State.STALK)
+	still = 0.0
+
+func go(next: State) -> void:
+	state = next
+	clock = 0.0
+
+## Returns true exactly once, on the tick the beak lands.
+func advance(dt: float, moving: bool) -> bool:
+	clock += dt
+	match state:
+		State.STALK:
+			still = 0.0 if moving else still + dt
+			if still >= FREEZE_TIME: go(State.RETREAT)
+			elif clock >= STALK_TIME: go(State.LOCK)
+		State.LOCK:
+			if clock >= LOCK_TIME: go(State.STRIKE)
+		State.STRIKE:
+			if clock >= STRIKE_TIME:
+				go(State.RETREAT)
+				return true
+		State.RETREAT:
+			if clock >= 2.0: go(State.AWAY)
 	return false
-
-func retreat() -> void:
-	state = State.RETREAT
-	retreat_time = 0.0
-	attention = 0.0
-	dive_time = 0.0
