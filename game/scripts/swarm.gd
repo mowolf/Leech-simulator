@@ -16,6 +16,7 @@ class Pest extends RefCounted:
 	var push := Vector3.ZERO
 	var yaw := 0.0
 	var size := 0.07
+	var elite := false
 
 var game
 var pests: Array[Pest] = []
@@ -25,6 +26,7 @@ var drop_batch: MultiMesh
 var splashes: Array[CPUParticles3D] = []
 var splash_index := 0
 var health_scale := 1.0
+var blasts: Array = []  # Explosions queue up, so chains never edit the list mid-loop.
 
 func setup(world: Node3D) -> void:
 	game = world
@@ -70,7 +72,7 @@ func splash(where: Vector3, _amount: int = 10) -> void:
 	spray.global_position = where
 	spray.restart()
 
-func spawn(kind: String, where: Vector3) -> void:
+func spawn(kind: String, where: Vector3, elite: bool = false) -> void:
 	if pests.size() >= LIMIT: return
 	var pest := Pest.new()
 	pest.kind = kind
@@ -79,6 +81,10 @@ func spawn(kind: String, where: Vector3) -> void:
 	pest.phase = randf() * TAU
 	pest.size = float(pest.spec.size) * randf_range(0.9, 1.2)
 	pest.at = Vector3(clampf(where.x, -39, 39), float(pest.spec.get("fly", 0.0)), clampf(where.z, -39, 39))
+	if elite:
+		pest.elite = true
+		pest.hp *= 9.0
+		pest.size *= 2.3
 	pests.append(pest)
 
 func update(dt: float) -> void:
@@ -87,6 +93,7 @@ func update(dt: float) -> void:
 	var far: float = game.view_scale * 5.0 + 4.0
 	var total := pests.size()
 	for i in range(total - 1, -1, -1):
+		if i >= pests.size(): continue  # A size-up shockwave may have cleared several.
 		var pest := pests[i]
 		var spec := pest.spec
 		var fly := float(spec.get("fly", 0.0))
@@ -101,6 +108,7 @@ func update(dt: float) -> void:
 		var direction := to / maxf(distance, 0.001)
 		pest.phase += dt * 9.0
 		if pest.kind == "worm": direction = Vector3(sin(pest.phase * 0.07), 0, cos(pest.phase * 0.05))
+		elif spec.has("flees"): direction = (-direction + Vector3(-direction.z, 0, direction.x) * sin(pest.phase * 0.2)).normalized() if distance < 1.8 else Vector3(sin(pest.phase * 0.05), 0, cos(pest.phase * 0.05))
 		elif fly > 0: direction = (direction + Vector3(-direction.z, 0, direction.x) * sin(pest.phase * 0.35) * 0.9).normalized()
 		pest.at += (direction * float(spec.speed) + pest.push) * dt
 		pest.push *= exp(-6.0 * dt)
@@ -122,13 +130,16 @@ func update(dt: float) -> void:
 		var near: float = pest.size * 0.6 + leech.body_radius()
 		if pest.kind == "worm":
 			if touch < near + 0.05: hit(i, 99.0, Vector3.ZERO)
-		elif leech.lunging() and touch < near + 0.04 * leech.growth + 0.02 and pest.bite <= 0:
+		elif (leech.lunging() or game.mega > 0) and touch < near + 0.04 * leech.growth + 0.02 and pest.bite <= 0:
 			# Lunging bites through the crowd without taking damage.
 			pest.bite = 0.35
-			hit(i, game.lunge_damage(), direction * -1.2)
+			if hit(i, game.lunge_damage() * (4.0 if game.mega > 0 else 1.0), direction * -1.2) and game.mega <= 0:
+				# A lunge that kills is ready again at once: chain through the crowd.
+				leech.cooldown = minf(leech.cooldown, 0.06)
 		elif touch < near and pest.bite <= 0 and absf(height) < 0.35 + fly:
 			pest.bite = 0.7
-			game.hurt(float(spec.damage), str(spec.name))
+			game.hurt(float(spec.damage) * (1.8 if pest.elite else 1.0), str(spec.name))
+	explode()
 	draw_pests()
 	update_drops(dt, center)
 
@@ -142,7 +153,7 @@ func draw_pests() -> void:
 		var wobble := sin(pest.phase * 1.6) * 0.12
 		var basis := Basis(Vector3.UP, pest.yaw + wobble).scaled(Vector3.ONE * pest.size * (1.0 + pest.flash * 0.25))
 		batch.set_instance_transform(index, Transform3D(basis, pest.at))
-		batch.set_instance_color(index, Color.WHITE.lerp(Color(4, 4, 4), pest.flash))
+		batch.set_instance_color(index, (Color(2.4, 1.9, 0.5) if pest.elite else Color.WHITE).lerp(Color(4, 4, 4), pest.flash))
 	for kind in batches: batches[kind].visible_instance_count = counts[kind]
 
 ## Returns true when the pest dies. Removal swaps with the last entry, so iterate backwards.
@@ -150,16 +161,27 @@ func hit(index: int, damage: float, push: Vector3) -> bool:
 	var pest := pests[index]
 	pest.hp -= damage
 	pest.flash = 1.0
-	pest.push += push
+	pest.push += push * (0.3 if pest.elite else 1.0)
+	game.ui.number(pest.at, damage, pest.elite)
 	if pest.hp > 0: return false
 	pests[index] = pests[-1]
 	pests.pop_back()
 	if pest.kind == "worm": game.gain(float(pest.spec.blood))
 	else: drop(pest.at, float(pest.spec.blood))
-	game.progress.kills += 1
+	if pest.spec.has("blast"): blasts.append([pest.at, float(pest.spec.blast)])
+	game.pest_eaten(pest)
 	game.audio.play("chomp", -15.0, clampf(1.5 - pest.size * 3.0, 0.7, 1.4))
 	splash(pest.at)
 	return true
+
+func explode() -> void:
+	for n in range(6):
+		if blasts.is_empty(): return
+		var blast: Array = blasts.pop_front()
+		game.pickups.flare(blast[0], blast[1], Color(1, 0.55, 0.15, 0.8))
+		area(blast[0], blast[1], 30.0 + game.elapsed * 0.25, 1.4)
+		game.audio.play("zap", -9.0, 0.5)
+		game.shake = maxf(game.shake, 0.35)
 
 func area(where: Vector3, radius: float, damage: float, push: float = 0.0, hurts_animals: bool = true) -> int:
 	var struck := 0

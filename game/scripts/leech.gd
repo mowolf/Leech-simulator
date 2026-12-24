@@ -60,6 +60,7 @@ func setup(world: Node3D) -> void:
 	var skin_material := ShaderMaterial.new()
 	skin_material.shader = load("res://shaders/leech_skin.gdshader")
 	skin_mesh.material_override = skin_material
+	recolor()
 	skin_mesh.mesh = skin.mesh
 	add_child(skin_mesh)
 	# A soft pool of light keeps the tiny protagonist readable in dense shade.
@@ -337,9 +338,12 @@ func pose(body_scale: float = 1.0) -> void:
 	glow.omni_range = 0.7 + growth * 1.1
 	skin.build(ends[0].global_position, ends[1].global_position, maxf(body_scale, 0.01), body_scale)
 
+func recolor() -> void:
+	(skin_mesh.material_override as ShaderMaterial).set_shader_parameter("body", game.progress.BREEDS[game.progress.breed].color)
+
 func grow() -> void:
 	var before := sucker()
-	growth = game.progress.scale_value()
+	growth = game.progress.scale_value() * game.mega_size
 	for side in range(2):
 		if not latched[side]: continue
 		ends[side].global_position += normals[side] * (sucker() - before)

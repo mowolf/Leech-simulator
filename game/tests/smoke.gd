@@ -213,6 +213,50 @@ func run() -> void:
 		game.abilities.update(1.0 / 60.0)
 		game.swarm.update(1.0 / 60.0)
 	check(progress.kills > kills + 30, "maxed mutations clear a crowd")
+	# --- Evolutions, treasure, power-ups
+	probe.persistent = false
+	probe.start_run()
+	probe.mutations = {"spit": 5}
+	check(not probe.evolution_ready("spit"), "an evolution needs its partner")
+	probe.mutations.magnet = 1
+	check(probe.offer(game.rng)[0] == "evo_spit" and probe.treasure(game.rng) == "evo_spit", "a ready evolution is always offered")
+	probe.mutate("evo_spit")
+	check(probe.evolved("spit") and not "evo_spit" in probe.offer(game.rng), "a weapon evolves once")
+	for key in progress.EVOLUTIONS: progress.mutations["evo_" + key] = 1
+	for i in range(60): game.swarm.spawn("beetle", leech.center() + Vector3.RIGHT.rotated(Vector3.UP, i) * 0.9)
+	for i in range(120):
+		game.abilities.update(1.0 / 60.0)
+		game.swarm.update(1.0 / 60.0)
+	check(game.swarm.pests.size() < 15, "evolved weapons shred beetles")
+	game.swarm.pests.clear()
+	game.running = true
+	game.swarm.spawn("ant", Vector3(5, 0, 5), true)
+	game.swarm.hit(0, 9999, Vector3.ZERO)
+	check(game.pickups.items.size() == 1 and game.pickups.items[0][0] == "chest", "elites drop treasure")
+	game.pickups.collect("chest", Vector3.ZERO)
+	game.open_chest()
+	check(game.paused and game.ui.screen == "treasure", "treasure opens")
+	for item in buttons(game.ui.overlay): item.pressed.emit()
+	check(not game.paused, "treasure resumes play")
+	for i in range(20): game.swarm.spawn("bomber", Vector3(5 + i * 0.3, 0, 5))
+	game.swarm.hit(0, 9999, Vector3.ZERO)
+	for i in range(30): game.swarm.explode()
+	check(game.swarm.pests.size() < 5, "bomb bugs chain")
+	game.swarm.pests.clear()
+	progress.run_blood = 0
+	game.mega_size = 1.0
+	leech.grow()
+	var tiger = game.fauna.spawn("tiger", Vector3(3, 0, 3))
+	check(game.fauna.is_threat(tiger), "a tiger hunts a speck")
+	game.go_mega()
+	for i in range(40): game.update_streaks(1.0 / 60.0)
+	check(not game.fauna.is_threat(tiger) and leech.growth > 0.6 and game.invulnerable > 0, "mega leech fears nothing")
+	for i in range(480): game.update_streaks(1.0 / 60.0)
+	check(is_equal_approx(leech.growth, 0.4) and game.fauna.is_threat(tiger), "mega wears off")
+	check(progress.feats.has("evolve") == false and progress.earn("evolve") and not progress.earn("evolve"), "feats pay once")
+	check(not progress.unlocked("brood"), "breeds start locked")
+	progress.earn("king")
+	check(progress.unlocked("brood"), "feats unlock breeds")
 	# --- Menus through the real buttons
 	clear_animals()
 	progress.mutations = {"spit": 1}
@@ -227,7 +271,7 @@ func run() -> void:
 	for card in cards: check(card.custom_minimum_size.y >= 400, "cards are large touch targets")
 	cards[0].pressed.emit()
 	check(not game.paused and progress.pending == 0, "choosing a card resumes")
-	for screen in ["show_title", "show_pause"]:
+	for screen in ["show_title", "show_pause", "show_breeds", "show_feats"]:
 		game.ui.call(screen)
 		for item in buttons(game.ui.overlay): check(item.custom_minimum_size.y >= 88, screen + " buttons are at least 88 units high")
 	progress.dna = 500
@@ -251,6 +295,19 @@ func run() -> void:
 	check(game.dying, "bird scene still lasts six seconds")
 	for i in range(20): game.update_death(1.0 / 60.0)
 	check(not game.dying and game.paused and game.ui.screen == "results", "results follow")
+	# --- Winning pays once and can continue
+	game.running = true
+	game.won = false
+	progress.banked_dna = 0
+	progress.bonus_dna = 0
+	var croc = game.fauna.spawn("croc", Vector3(4, 0, 4))
+	game.fauna.drain(croc, 99999, true)
+	check(game.won and game.ui.screen == "results", "draining Mudjaw wins")
+	var rich: int = progress.dna
+	game.keep_feasting()
+	check(game.running and not game.paused, "endless mode continues")
+	game.finish(false, "done")
+	check(progress.dna == rich, "the same run never pays twice")
 	print("%s: %d checks, %d failed" % ["PASS" if failures == 0 else "FAIL", checks, failures])
 	get_tree().quit(1 if failures else 0)
 

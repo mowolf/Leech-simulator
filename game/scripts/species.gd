@@ -7,7 +7,7 @@ const ANIMALS := {
 	"snail": {"name": "SNAIL", "tier": 0, "blood": 14.0, "speed": 0.05},
 	"gecko": {"name": "GECKO", "tier": 1, "blood": 28.0, "speed": 0.35},
 	"rat": {"name": "JUNGLE RAT", "tier": 1, "blood": 38.0, "speed": 0.45},
-	"frog": {"name": "BULLFROG", "tier": 2, "blood": 55.0, "speed": 0.55, "hunts": true, "notice": 2.6, "range": 1.15, "windup": 0.8, "strike": 0.16, "width": 0.13, "taps": 5, "hop": true, "sound": "frog"},
+	"frog": {"name": "BULLFROG", "tier": 2, "blood": 55.0, "speed": 0.55, "hunts": true, "notice": 2.6, "range": 1.15, "windup": 0.8, "strike": 0.16, "width": 0.13, "taps": 5, "hop": true, "tongue": true, "sound": "frog"},
 	"turtle": {"name": "TURTLE", "tier": 2, "blood": 75.0, "speed": 0.12},
 	"snake": {"name": "PIT VIPER", "tier": 3, "blood": 100.0, "speed": 0.85, "hunts": true, "notice": 3.6, "range": 1.5, "windup": 0.7, "strike": 0.2, "width": 0.18, "taps": 7, "sound": "hiss"},
 	"monkey": {"name": "MACAQUE", "tier": 3, "blood": 110.0, "speed": 0.6, "flicks": 0.16},
@@ -16,7 +16,9 @@ const ANIMALS := {
 	"guide": {"name": "JUNGLE GUIDE", "tier": 4, "blood": 280.0, "speed": 0.35, "flicks": 0.13},
 	"tiger": {"name": "TIGER", "tier": 5, "blood": 380.0, "speed": 1.15, "hunts": true, "notice": 5.0, "range": 2.2, "windup": 0.75, "strike": 0.25, "width": 0.38, "taps": 8, "sound": "roar"},
 	"buffalo": {"name": "WATER BUFFALO", "tier": 5, "blood": 420.0, "speed": 0.3},
-	"croc": {"name": "OLD MUDJAW", "tier": 0, "blood": 6500.0, "speed": 1.05, "hunts": true, "boss": true, "notice": 99.0, "range": 2.3, "windup": 0.85, "strike": 0.24, "width": 0.42, "taps": 9, "sound": "roar"},
+	"king": {"name": "KING CROAK", "tier": 0, "blood": 1500.0, "speed": 0.75, "hunts": true, "boss": true, "notice": 99.0, "range": 2.1, "windup": 0.9, "strike": 0.18, "width": 0.24, "taps": 7, "hop": true, "tongue": true, "sound": "frog"},
+	"dread": {"name": "STRIPED DREAD", "tier": 0, "blood": 9000.0, "speed": 1.5, "hunts": true, "boss": true, "notice": 99.0, "range": 3.0, "windup": 0.7, "strike": 0.24, "width": 0.5, "taps": 10, "sound": "roar"},
+	"croc": {"name": "OLD MUDJAW", "tier": 0, "blood": 6500.0, "speed": 1.05, "hunts": true, "boss": true, "final": true, "notice": 99.0, "range": 2.3, "windup": 0.85, "strike": 0.24, "width": 0.42, "taps": 9, "sound": "roar"},
 }
 ## Unlocked menu per tier, for the "now on the menu" banner.
 const MENU: Array[String] = ["SNAILS & BUGS", "GECKOS & RATS", "FROGS & TURTLES", "SNAKES, MONKEYS & PIGS", "TOURISTS & GUIDES", "TIGERS & BUFFALO"]
@@ -29,6 +31,8 @@ const PESTS := {
 	"beetle": {"name": "ARMOURED BEETLES", "hp": 26.0, "speed": 0.42, "damage": 8.0, "blood": 6.0, "size": 0.13, "from": 80.0, "weight": 2.6},
 	"centipede": {"name": "CENTIPEDES", "hp": 34.0, "speed": 0.95, "damage": 10.0, "blood": 9.0, "size": 0.16, "from": 135.0, "weight": 2.4},
 	"spider": {"name": "HUNTSMAN SPIDERS", "hp": 60.0, "speed": 0.8, "damage": 13.0, "blood": 13.0, "size": 0.24, "from": 190.0, "weight": 2.4},
+	"bomber": {"name": "BOMB BUGS", "hp": 16.0, "speed": 0.5, "damage": 7.0, "blood": 4.0, "size": 0.14, "from": 100.0, "weight": 1.4, "blast": 0.55},
+	"gold": {"name": "GOLDEN BEETLE", "hp": 14.0, "speed": 0.72, "damage": 0.0, "blood": 25.0, "size": 0.13, "from": 0.0, "weight": 0.0, "flees": true},
 	"hornet": {"name": "GIANT HORNETS", "hp": 48.0, "speed": 1.45, "damage": 11.0, "blood": 14.0, "size": 0.18, "from": 240.0, "weight": 2.2, "fly": 0.3},
 }
 
@@ -103,6 +107,18 @@ static func parts(kind: String) -> Array:
 				p.append(["ball", Vector3(x * 1.3, 0.64, -0.42), Vector3(0.12, 0.16, 0.05), Color("6b4738"), {"deco": true}])
 			legs(p, 0.20, [-0.25, 0.32], 0.14, Vector3(0.13, 0.30, 0.13), Color("4c352b"))
 			eyes(p, 0.53, -0.66, 0.12, 0.05)
+		"king", "dread":
+			# Bosses are oversized, decorated versions of the hunters you already fear.
+			var scale := 2.7 if kind == "king" else 1.45
+			for part in parts("frog" if kind == "king" else "tiger"):
+				var copy: Array = part.duplicate(true)
+				copy[1] *= scale
+				copy[2] *= scale
+				copy[3] = Color("7a4fd0").lerp(part[3], 0.45) if kind == "king" else Color("e8f4ff").lerp(part[3], 0.35)
+				p.append(copy)
+			var top := Vector3(0, 0.88, -0.32) if kind == "king" else Vector3(0, 1.52, -0.95)
+			p.append(["tube", top, Vector3(0.36, 0.12, 0.36), Color("ffce3a"), {"deco": true}])
+			for i in range(5): p.append(["ball", top + Vector3(cos(i * TAU / 5) * 0.16, 0.12, sin(i * TAU / 5) * 0.16), Vector3(0.08, 0.18, 0.08), Color("ffe27a"), {"deco": true}])
 		"tourist", "guide": human(p, kind == "guide")
 		"tiger":
 			p.append(["ball", Vector3(0, 0.62, 0.05), Vector3(0.52, 0.52, 1.25), Color("ea8a2c")])
@@ -215,6 +231,17 @@ static func pest_mesh(kind: String) -> ArrayMesh:
 			add.call("ball", Vector3(0, 0.03, -0.3), Vector3(0.28, 0.28, 0.28), "8f9bb0")
 			add.call("box", Vector3(0, -0.05, -0.65), Vector3(0.04, 0.04, 0.5), "ff5b5b")
 			for x in [-1.0, 1.0]: add.call("ball", Vector3(x * 0.45, 0.18, 0), Vector3(0.8, 0.03, 0.3), "f2fbff", Vector3(0, x * 0.3, x * 0.4))
+		"bomber":
+			add.call("ball", Vector3(0, 0.42, 0.15), Vector3(1.0, 0.85, 1.0), "3a3340")
+			add.call("ball", Vector3(0, 0.5, 0.2), Vector3(0.75, 0.75, 0.8), "ff4d2e")
+			add.call("ball", Vector3(0, 0.3, -0.42), Vector3(0.45, 0.4, 0.4), "3a3340")
+			add.call("box", Vector3(0, 0.98, 0.25), Vector3(0.08, 0.35, 0.08), "ffe27a", Vector3(0.4, 0, 0))
+			for z in [-0.2, 0.15, 0.45]: add.call("box", Vector3(0, 0.1, z), Vector3(1.25, 0.08, 0.08), "241f28")
+		"gold":
+			add.call("ball", Vector3(0, 0.3, 0.1), Vector3(0.9, 0.7, 1.1), "ffc824")
+			add.call("ball", Vector3(0, 0.45, 0.1), Vector3(0.5, 0.5, 0.7), "fff0a0")
+			add.call("ball", Vector3(0, 0.25, -0.5), Vector3(0.5, 0.4, 0.4), "e09a10")
+			for z in [-0.25, 0.1, 0.4]: add.call("box", Vector3(0, 0.1, z), Vector3(1.3, 0.08, 0.08), "a86c08")
 		"beetle":
 			add.call("ball", Vector3(0, 0.3, 0.1), Vector3(0.9, 0.7, 1.1), "2e5fd1")
 			add.call("box", Vector3(0, 0.62, 0.15), Vector3(0.04, 0.08, 0.8), "12306f")

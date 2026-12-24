@@ -1,7 +1,8 @@
 extends RefCounted
 ## Paces a run: denser waves, new species, hunters, birds, hordes, and a boss at five minutes.
 const Species = preload("res://scripts/species.gd")
-const BOSS_TIME := 300.0
+## Bosses by time. After the last one, they repeat every two minutes with more blood.
+const BOSSES := [[150.0, "king"], [300.0, "croc"], [420.0, "dread"]]
 var game
 var rng := RandomNumberGenerator.new()
 var pest_clock := 0.5
@@ -10,6 +11,10 @@ var next_horde := 55.0
 var horde_count := 0
 var met := {}
 var boss = null
+var bosses_sent := 0
+var elite_clock := 40.0
+var gold_clock := 26.0
+var gift_clock := 18.0
 
 func setup(world: Node3D) -> void:
 	game = world
@@ -34,7 +39,7 @@ func meet(kind: String, text: String, color: Color) -> void:
 
 func update(dt: float) -> void:
 	var t: float = game.elapsed
-	game.swarm.health_scale = 1.0 + pow(t / 110.0, 1.35)
+	game.swarm.health_scale = (1.0 + pow(t / 95.0, 1.65)) * pow(1.35, maxf(0, t - 300) / 60.0)
 	pest_clock -= dt
 	if pest_clock <= 0:
 		pest_clock = maxf(0.28, 0.95 - t * 0.0026)
@@ -44,7 +49,7 @@ func update(dt: float) -> void:
 		horde_count += 1
 		var pool: Array[String] = []
 		for kind in Species.PESTS:
-			if kind != "worm" and t >= float(Species.PESTS[kind].from): pool.append(kind)
+			if not kind in ["worm", "gold", "bomber"] and t >= float(Species.PESTS[kind].from): pool.append(kind)
 		var kind := pool[mini(horde_count - 1, pool.size() - 1)]
 		var number := 16 + horde_count * 3
 		for i in range(number):
@@ -55,18 +60,43 @@ func update(dt: float) -> void:
 	if animal_clock <= 0:
 		animal_clock = 0.9
 		stock_forest(t)
-	if boss == null and t >= BOSS_TIME:
-		boss = game.fauna.spawn("croc", ring(5.0))
-		game.ui.banner("OLD MUDJAW HAS WOKEN. DRAIN IT!", Color("ff5a4d"))
-		game.audio.play("roar", -3.0, 0.8)
+	elite_clock -= dt
+	if elite_clock <= 0:
+		elite_clock = 44.0
+		game.swarm.spawn(pick_pest(t, true), ring(game.view_scale * 2.2), true)
+		game.ui.banner("GOLDEN ELITE! IT CARRIES TREASURE", Color("ffd84d"))
+	gold_clock -= dt
+	if gold_clock <= 0:
+		gold_clock = rng.randf_range(26.0, 38.0)
+		game.swarm.spawn("gold", ring(game.view_scale * 1.5))
+		game.ui.toast("GOLDEN BEETLE! CATCH IT FOR DNA")
+	gift_clock -= dt
+	if gift_clock <= 0:
+		gift_clock = rng.randf_range(17.0, 25.0)
+		game.pickups.gift(ring(game.view_scale * rng.randf_range(1.3, 1.9)))
+	if boss != null and boss.state == game.fauna.State.DRAINED: boss = null
+	if boss == null and t >= next_boss_time(): send_boss()
 
-func pick_pest(t: float) -> String:
+func next_boss_time() -> float:
+	if bosses_sent < BOSSES.size(): return BOSSES[bosses_sent][0]
+	return float(BOSSES[-1][0]) + 120.0 * (bosses_sent - BOSSES.size() + 1)
+
+func send_boss() -> void:
+	var kind: String = BOSSES[bosses_sent][1] if bosses_sent < BOSSES.size() else ["king", "croc", "dread"][bosses_sent % 3]
+	boss = game.fauna.spawn(kind, ring(3.0 + game.view_scale))
+	var laps := bosses_sent - BOSSES.size() + 1
+	if laps > 0: boss.capacity = 9000.0 * pow(1.45, laps)
+	bosses_sent += 1
+	game.ui.banner("%s HAS WOKEN. DRAIN IT!" % boss.spec.name, Color("ff5a4d"))
+	game.audio.play("roar", -3.0, 0.8)
+
+func pick_pest(t: float, tough: bool = false) -> String:
 	var total := 0.0
 	var options := []
 	for kind in Species.PESTS:
 		var spec: Dictionary = Species.PESTS[kind]
 		var age := t - float(spec.from)
-		if age < 0: continue
+		if age < 0 or float(spec.weight) <= 0 or (tough and (kind == "worm" or spec.has("blast"))): continue
 		# Newer species dominate; old ones fade but never vanish.
 		var weight := float(spec.weight) * (1.0 if kind == "worm" else clampf(age / 12.0, 0.3, 1.0) * maxf(0.15, 1.0 - age / 200.0))
 		total += weight

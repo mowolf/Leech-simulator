@@ -12,6 +12,7 @@ class Animal extends RefCounted:
 	var limbs: Array = []
 	var label: Label3D
 	var meal := 0.0
+	var capacity := 1.0
 	var state: int = State.WANDER
 	var clock := 0.0
 	var turn_clock := 0.0
@@ -50,6 +51,7 @@ func spawn(kind: String, where: Vector3) -> Animal:
 	var model: Dictionary = Species.model(kind)
 	animal.kind = kind
 	animal.spec = Species.ANIMALS[kind]
+	animal.capacity = float(animal.spec.blood)
 	animal.phase = randf() * TAU
 	animal.heading = Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU)
 	animal.body = AnimatableBody3D.new()
@@ -88,7 +90,7 @@ func spawn(kind: String, where: Vector3) -> Animal:
 	return animal
 
 func can_feed(animal: Animal) -> bool:
-	return animal.state != State.DRAINED and game.progress.tier() >= int(animal.spec.tier)
+	return animal.state != State.DRAINED and (game.mega > 0 or game.progress.tier() >= int(animal.spec.tier))
 
 func is_threat(animal: Animal) -> bool:
 	return animal.spec.has("hunts") and animal.state != State.DRAINED and (animal.spec.has("boss") or not can_feed(animal))
@@ -141,7 +143,7 @@ func update(dt: float) -> void:
 		if animal.label.visible:
 			animal.label.modulate = Color("ff6a4d") if threat else (Color("a8ff7a") if can_feed(animal) else Color("d6d0b8"))
 			var text := str(animal.spec.name)
-			if animal.meal > 0: text = "%s %d%%" % [text, 100.0 * (1.0 - animal.meal / float(animal.spec.blood))]
+			if animal.meal > 0: text = "%s %d%%" % [text, 100.0 * (1.0 - animal.meal / animal.capacity)]
 			elif threat: text = "! " + text + " !"
 			if animal.label.text != text: animal.label.text = text
 	warning.visible = show_warning
@@ -219,11 +221,11 @@ func hunt(animal: Animal, dt: float, center: Vector3, away: Vector3, distance: f
 			hunting = true
 			var t := clampf(animal.clock / float(spec.strike), 0, 1)
 			var extent := strike_range * 1.1 * t
-			if animal.kind == "frog":
+			if animal.spec.has("tongue"):
 				tongue.show()
-				tongue.global_position = animal.body.global_position + Vector3.UP * 0.14 + animal.aim * 0.2
+				tongue.global_position = animal.body.global_position + Vector3.UP * (0.14 if not spec.has("boss") else 0.42) + animal.aim * 0.2
 				tongue.rotation = Vector3(0, atan2(-animal.aim.x, -animal.aim.z), 0)
-				tongue.scale = Vector3(1, 1, maxf(0.01, extent - 0.2))
+				tongue.scale = Vector3(3 if spec.has("boss") else 1, 3 if spec.has("boss") else 1, maxf(0.01, extent - 0.2))
 			else: animal.body.global_position = animal.strike_from + animal.aim * extent * 0.62
 			var tip := animal.strike_from + animal.aim * extent
 			var nearest := Geometry3D.get_closest_point_to_segment(Vector3(center.x, 0, center.z), animal.strike_from, tip)
@@ -253,7 +255,7 @@ func feed(animal: Animal, dt: float, spray: bool) -> void:
 		if game.leech.latched[side] and game.leech.owners[side] == animal.body and game.leech.feedable[side]: fed = true
 	if not fed: return
 	game.feeding = true
-	var rate: float = (16.0 + 15.0 * game.progress.tier()) * game.progress.feed_multiplier()
+	var rate: float = (16.0 + 15.0 * maxi(game.progress.tier(), 3 if game.mega > 0 else 0)) * game.progress.feed_multiplier()
 	drain(animal, rate * dt, true)
 	game.heal(rate * dt * 0.10)
 	animal.hurt = maxf(animal.hurt, 0.35)
@@ -262,10 +264,10 @@ func feed(animal: Animal, dt: float, spray: bool) -> void:
 ## Blood leaves an animal either through a feeding leech or as drops knocked loose by weapons.
 func drain(animal: Animal, amount: float, swallowed: bool) -> void:
 	if animal.state == State.DRAINED: return
-	var taken := minf(amount, float(animal.spec.blood) - animal.meal)
+	var taken := minf(amount, animal.capacity - animal.meal)
 	animal.meal += taken
 	if swallowed: game.gain(taken * (0.15 if animal.spec.has("boss") else 1.0))
-	if animal.meal >= float(animal.spec.blood) - 0.01:
+	if animal.meal >= animal.capacity - 0.01:
 		if animal.state == State.STRIKE: tongue.hide()
 		enter(animal, State.DRAINED)
 		animal.label.hide()
@@ -288,7 +290,7 @@ func notice(animal: Animal, dt: float, ridden: bool) -> void:
 
 func buck(animal: Animal) -> void:
 	animal.clock = 0
-	game.ui.toast("MUDJAW SHAKES YOU OFF!")
+	game.ui.toast("%s SHAKES YOU OFF!" % str(animal.spec.name))
 	throw_rider(animal, 2.4)
 
 func throw_rider(animal: Animal, power: float) -> void:

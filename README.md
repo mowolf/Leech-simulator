@@ -15,7 +15,7 @@ godot --path game
 
 The left half of the screen holds the tail, the right half the head. Either thumb can do everything:
 
-- **Flick** to lunge. The whole body springs that way, biting through pests without taking damage.
+- **Flick** to lunge. The whole body springs that way, biting through pests without taking damage. A lunge that kills is ready again at once.
 - **Drag** to place one sucker while the other stays planted. **Keep holding** past full stretch and the leech slithers on, climbing bark, stone and animals.
 - **Touch exposed skin** to latch and feed. Feeding is automatic; flick to leave.
 - **Tap repeatedly** when something has you in its mouth.
@@ -24,7 +24,7 @@ A mouse works the same way on desktop. The pause button is top right; background
 
 ## A run
 
-Runs last about five minutes and end with a boss. Weapons fire by themselves; you steer.
+A run builds to a boss at five minutes, then you can stop or keep going. Weapons fire by themselves; you steer.
 
 | Size | On the menu | Hunts you |
 | --- | --- | --- |
@@ -35,17 +35,22 @@ Runs last about five minutes and end with a boss. Weapons fire by themselves; yo
 | Jungle Menace | Tourists, guides | Tiger |
 | Apex Leech | **Tigers**, water buffalo | Old Mudjaw |
 
-- **Pests** join in waves: fire ants, mosquitoes (0:40), armoured beetles (1:20), centipedes (2:15), huntsman spiders (3:10), giant hornets (4:00), with a horde every 50 seconds.
+- **Pests** join in waves: fire ants, mosquitoes (0:40), armoured beetles (1:20), exploding bomb bugs (1:40), centipedes (2:15), huntsman spiders (3:10), giant hornets (4:00), with a horde every 50 seconds.
 - **Hunters** show a red strip before striking. Its direction locks halfway through, so lunge sideways. If caught, tap free within 2.6 seconds or be swallowed.
 - **The hornbill** arrives from 1:10. Its shadow follows you, locks red, then strikes. Dodge the red circle, or stay completely still early on and it loses interest.
 - **People and macaques** notice and flick you off. The guide's leech socks block bites below the knee.
-- **Old Mudjaw**, a crocodile, wakes at 5:00. Drain him to win.
+- **Bosses:** King Croak at 2:30 and Old Mudjaw at 5:00. Draining Mudjaw wins; **Keep Feasting** continues into endless mode, with Striped Dread at 7:00 and a tougher boss every two minutes after.
 
-Each level offers three of eleven mutations (five weapons, six passives, five ranks each).
+Each level offers three of eleven mutations (five weapons, six passives, five ranks each). A rank 5 weapon plus its partner passive unlocks an **evolution**; cards show the pairs.
+
+- **Golden elites** carry treasure: one to three free upgrades, or a waiting evolution.
+- **Golden beetles** run away and pay DNA when caught.
+- **Power-ups** stand in pillars of light: Golden Mushroom (seven seconds as an invulnerable mega leech that can eat anything), Puffball Bomb, Blood Moon, Dragonfruit.
+- **Combos** add up to 30% blood. Longer streaks burn out faster.
 
 ## What carries over
 
-All blood drunk feeds the permanent **bloodline level** (+2 health and +2% damage each). Runs also pay **DNA** for eight permanent upgrades under EVOLVE. Progress is banked on death, victory, ending a run and backgrounding, in `user://leech_profile.cfg`. Saves from the first release keep their level and upgrade ranks, and unspent points become DNA. There are no purchases or network accounts.
+All blood drunk feeds the permanent **bloodline level** (+2 health and +2% damage each). Runs also pay **DNA** for eight permanent upgrades under EVOLVE. Twelve one-time **feats** pay extra DNA, and four of them unlock new leeches with their own starting weapon and perk. Progress is banked on death, victory, ending a run and backgrounding, in `user://leech_profile.cfg`. Saves from the first release keep their level and upgrade ranks, and unspent points become DNA. There are no purchases or network accounts.
 
 ## Code map
 
@@ -57,8 +62,9 @@ All blood drunk feeds the permanent **bloodline level** (+2 health and +2% damag
 | `fauna.gd` | Animal AI, hunting, feeding |
 | `swarm.gd` | Pests and blood drops |
 | `abilities.gd` | Weapons |
+| `pickups.gd`, `numbers.gd` | Power-ups, treasure, shockwaves, damage numbers |
 | `director.gd` | Wave timing, spawns, boss |
-| `progression.gd` | Levels, mutations, upgrades, saving: **most balance numbers** |
+| `progression.gd` | Levels, mutations, evolutions, breeds, feats, upgrades, saving: **most balance numbers** |
 | `forest.gd`, `atmosphere.gd`, `bird.gd`, `bird_brain.gd` | World, weather, hornbill |
 | `ui.gd`, `icon.gd`, `audio.gd` | Menus and HUD, drawn icons, layered music |
 
@@ -77,7 +83,7 @@ godot --headless --fixed-fps 60 --path game -- --test         # a bot plays a fu
 godot --path game -- --test --skill=0.4 --meta=2 --start=200  # watch a weaker bot, with upgrades, from 3:20
 ```
 
-The bot also takes `--until`, `--blood`, `--god`, `--show=title|shop|pause|mutations|results` and `--shots=DIR`. It never touches the saved profile.
+The bot also takes `--until`, `--blood`, `--god`, `--endless`, `--breed=mud|tiger|brood|storm`, `--show=title|shop|breeds|feats|pause|mutations|treasure|mega|results` and `--shots=DIR`. It never touches the saved profile.
 
 ## iOS / TestFlight
 

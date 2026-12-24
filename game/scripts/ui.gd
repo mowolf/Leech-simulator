@@ -17,6 +17,7 @@ var clock_text: Label
 var tier_text: Label
 var tier_bar: ProgressBar
 var boss_bar: ProgressBar
+var boss_name: Label
 var boss_box: VBoxContainer
 var toast_label: Label
 var toast_time := 0.0
@@ -30,6 +31,11 @@ var pads: Array[Panel] = []
 var pause_button: Button
 var vignette := ShaderMaterial.new()
 var hit_flash := 0.0
+var combo_label: Label
+var combo_bar: ProgressBar
+var feat_label: Label
+var feat_time := 0.0
+var numbers := preload("res://scripts/numbers.gd").new()
 var safe := Vector4(28, 16, 28, 18)
 var opened_at := 0
 var screen := ""
@@ -202,7 +208,8 @@ func build_hud() -> void:
 	hud.add_child(pause_button)
 	boss_box = column(2)
 	place(boss_box, -300, 96, 300, 160, Rect2(0.5, 0, 0, 0))
-	boss_box.add_child(text("OLD MUDJAW", 28, Color("ff8a6b"), true))
+	boss_name = text("", 28, Color("ff8a6b"), true)
+	boss_box.add_child(boss_name)
 	boss_bar = bar(Color("ff6a2e"), 24)
 	boss_box.add_child(boss_bar)
 	boss_box.hide()
@@ -223,7 +230,27 @@ func build_hud() -> void:
 	struggle_box.add_child(struggle_bar)
 	struggle_box.hide()
 	hud.add_child(struggle_box)
+	combo_label = text("", 56, Color("ff9ad0"), true)
+	combo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	place(combo_label, -420, 142, 0, 212, Rect2(1, 0, 0, 0))
+	hud.add_child(combo_label)
+	combo_bar = bar(Color("ff9ad0"), 14)
+	place(combo_bar, -220, 214, 0, 228, Rect2(1, 0, 0, 0))
+	hud.add_child(combo_bar)
+	feat_label = text("", 32, Color("ffd84d"), true)
+	place(feat_label, 0, 0, 0, 0, Rect2(0.1, 0.86, 0.8, 0.13))
+	feat_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	hud.add_child(feat_label)
+	numbers.setup(game, title_font)
+	add_child(numbers)
+	move_child(numbers, 1)
 	hud.hide()
+
+func number(where: Vector3, amount: float, big: bool) -> void: numbers.add(where, amount, big)
+
+func announce_feat(message: String) -> void:
+	feat_label.text = message
+	feat_time = 3.5
 
 func toast(message: String) -> void:
 	toast_label.text = message
@@ -255,9 +282,21 @@ func update_hud(dt: float) -> void:
 		hints[i].modulate.a = fade
 		var active: bool = game.leech.fingers.values().any(func(finger): return finger.side == i)
 		pads[i].modulate.a = move_toward(pads[i].modulate.a, 1.0 if active else maxf(fade, 0.35), dt * 6.0)
-	boss_box.visible = game.director.boss != null and game.director.boss.meal < float(game.director.boss.spec.blood)
+	feat_time -= dt
+	feat_label.modulate.a = clampf(feat_time * 2.0, 0, 1)
+	combo_label.visible = game.combo >= 5
+	combo_bar.visible = combo_label.visible
+	if combo_label.visible:
+		combo_label.text = "%d COMBO" % game.combo
+		combo_bar.max_value = game.combo_window()
+		combo_bar.value = game.combo_time
+	if game.mega > 0:
+		tier_text.text = "MEGA LEECH!"
+		tier_bar.value = game.mega / 7.0
+	boss_box.visible = game.director.boss != null and game.director.boss.meal < game.director.boss.capacity
 	if boss_box.visible:
-		boss_bar.max_value = float(game.director.boss.spec.blood)
+		boss_name.text = game.director.boss.spec.name
+		boss_bar.max_value = game.director.boss.capacity
 		boss_bar.value = boss_bar.max_value - game.director.boss.meal
 	struggle_box.visible = game.captor != null and not game.dying
 	if struggle_box.visible:
@@ -331,9 +370,12 @@ func show_title() -> void:
 	var play := row(20)
 	stack.add_child(play)
 	var start := button("PLAY", func(): game.start_run(), 150, 72, true)
-	start.size_flags_stretch_ratio = 1.6
 	play.add_child(start)
-	play.add_child(button("EVOLVE", func(): show_shop(show_title), 150, 50))
+	var extras := row(20)
+	stack.add_child(extras)
+	extras.add_child(button("LEECHES", func(): show_breeds(), 96, 38))
+	extras.add_child(button("EVOLVE", func(): show_shop(show_title), 96, 38))
+	extras.add_child(button("FEATS %d/%d" % [game.progress.feats.size(), game.progress.FEATS.size()], func(): show_feats(), 96, 38))
 	var options := row(20)
 	options.add_child(toggle("MUSIC", "music"))
 	options.add_child(toggle("SOUND", "sound"))
@@ -375,21 +417,116 @@ func show_mutations(options: Array[String]) -> void:
 	cards.size_flags_vertical = SIZE_EXPAND_FILL
 	stack.add_child(cards)
 	for key in options:
-		var data: Dictionary = game.progress.MUTATIONS[key]
-		var rank: int = game.progress.mutation(key)
 		var card := button("", func(): game.choose_mutation(key), 440)
-		var edge := PINK if data.weapon else Color("6fd0a4")
 		card.size_flags_vertical = SIZE_EXPAND_FILL
-		card.add_theme_stylebox_override("normal", box(Color("15332a"), 30, edge, 5, 16))
+		fill_card(card, game.progress.card(key))
+		cards.add_child(card)
+
+func fill_card(card: Control, data: Dictionary) -> void:
+	var edge: Color = {"weapon": PINK, "passive": Color("6fd0a4"), "evolution": GOLD}[data.style]
+	var evolution: bool = data.style == "evolution"
+	card.add_theme_stylebox_override("panel" if card is Panel else "normal", box(Color("4a3a10") if evolution else Color("15332a"), 30, edge, 8 if evolution else 5, 16))
+	var inside := column(10)
+	inside.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 22)
+	inside.alignment = BoxContainer.ALIGNMENT_CENTER
+	card.add_child(inside)
+	inside.add_child(Icon.new(data.icon, 140))
+	inside.add_child(wrapped(str(data.name).to_upper(), 38, GOLD if evolution else CREAM, true))
+	inside.add_child(wrapped(data.text, 30, Color("cfe8d6")))
+	inside.add_child(text(data.tag, 32, GOLD if data.tag != "" and not str(data.tag).begins_with("RANK") else edge, true))
+	if data.hint != "": inside.add_child(wrapped(data.hint, 26, GOLD))
+
+func show_treasure(cards_data: Array) -> void:
+	var stack := column(16)
+	open("treasure", 0.72).add_child(stack)
+	stack.add_child(text("TREASURE!" if cards_data.size() < 3 else "JACKPOT!", 64, GOLD, true))
+	var cards := row(20)
+	cards.size_flags_vertical = SIZE_EXPAND_FILL
+	cards.alignment = BoxContainer.ALIGNMENT_CENTER
+	stack.add_child(cards)
+	for i in range(cards_data.size()):
+		var card := Panel.new()
+		card.custom_minimum_size = Vector2(400, 380)
+		card.size_flags_vertical = SIZE_EXPAND_FILL
+		card.mouse_filter = MOUSE_FILTER_IGNORE
+		fill_card(card, cards_data[i])
+		cards.add_child(card)
+		card.modulate.a = 0
+		var pop := create_tween()
+		pop.tween_interval(0.12 + i * 0.3)
+		pop.tween_callback(func(): game.audio.play("levelup", -8.0, 1.0 + i * 0.2))
+		pop.tween_property(card, "modulate:a", 1.0, 0.15)
+	stack.add_child(button("DELICIOUS!", func(): game.resume(), 120, 52, true))
+
+func back_header(title: String) -> VBoxContainer:
+	var stack := column(16)
+	open(title.to_lower(), 0.88).add_child(stack)
+	var head := row(20)
+	stack.add_child(head)
+	var leave := button("BACK", show_title, 88, 34)
+	leave.size_flags_horizontal = SIZE_FILL
+	leave.custom_minimum_size.x = 200
+	head.add_child(leave)
+	var heading := text(title, 46, CREAM, true)
+	heading.size_flags_horizontal = SIZE_EXPAND_FILL
+	head.add_child(heading)
+	head.add_child(dna_chip())
+	return stack
+
+func show_breeds() -> void:
+	var stack := back_header("LEECHES")
+	var cards := row(16)
+	cards.size_flags_vertical = SIZE_EXPAND_FILL
+	stack.add_child(cards)
+	for key in game.progress.BREEDS:
+		var data: Dictionary = game.progress.BREEDS[key]
+		var open_now: bool = game.progress.unlocked(key)
+		var chosen: bool = game.progress.breed == key
+		var card := button("", func():
+			game.progress.breed = key
+			game.progress.save_profile()
+			game.leech.recolor()
+			show_breeds(), 440)
+		card.disabled = not open_now
+		card.size_flags_vertical = SIZE_EXPAND_FILL
+		if open_now: card.add_theme_stylebox_override("normal", box(Color("15332a"), 26, GOLD if chosen else data.color, 8 if chosen else 4, 12))
 		cards.add_child(card)
 		var inside := column(12)
-		inside.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 22)
+		inside.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 14)
 		inside.alignment = BoxContainer.ALIGNMENT_CENTER
 		card.add_child(inside)
-		inside.add_child(Icon.new(key, 150))
-		inside.add_child(wrapped(str(data.name).to_upper(), 38, CREAM, true))
-		inside.add_child(wrapped(game.progress.mutation_text(key), 30, Color("cfe8d6")))
-		inside.add_child(text("NEW!" if rank == 0 else "RANK %d" % (rank + 1), 32, GOLD if rank == 0 else edge, true))
+		var portrait := Icon.new("leech", 150)
+		portrait.tint = data.color if open_now else Color("3a4a44")
+		inside.add_child(portrait)
+		inside.add_child(wrapped(str(data.name).to_upper(), 32, CREAM, true))
+		inside.add_child(wrapped(data.text if open_now else "Unlock: %s" % game.progress.FEATS[data.feat].text, 27, Color("cfe8d6")))
+		inside.add_child(text("PLAYING" if chosen else ("TAP TO PLAY" if open_now else "LOCKED"), 27, GOLD if chosen else Color("9fc7ae"), true))
+
+func show_feats() -> void:
+	var stack := back_header("FEATS")
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.size_flags_vertical = SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 12)
+	stack.add_child(grid)
+	for key in game.progress.FEATS:
+		var data: Dictionary = game.progress.FEATS[key]
+		var done: bool = game.progress.feats.has(key)
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = SIZE_EXPAND_FILL
+		tile.size_flags_vertical = SIZE_EXPAND_FILL
+		tile.add_theme_stylebox_override("panel", box(Color("4a3a10") if done else Color("15332a"), 20, GOLD if done else Color("3d6b56"), 3, 10))
+		grid.add_child(tile)
+		var inside := column(2)
+		inside.alignment = BoxContainer.ALIGNMENT_CENTER
+		tile.add_child(inside)
+		inside.add_child(text(str(data.name).to_upper(), 30, GOLD if done else CREAM, true))
+		inside.add_child(wrapped(data.text, 26, Color("cfe8d6")))
+		var prize := "DONE" if done else "%d DNA" % data.dna
+		for breed in game.progress.BREEDS:
+			if game.progress.BREEDS[breed].feat == key and not done: prize += " + %s" % game.progress.BREEDS[breed].name
+		inside.add_child(text(prize, 26, Color("9be4ff"), true))
 
 func wrapped(value: String, font_size: int, color: Color, heavy: bool = false) -> Label:
 	var label := text(value, font_size, color, heavy)
@@ -450,7 +587,7 @@ func show_results(victory: bool, reason: String, gained: int, levels: int) -> vo
 	stack.add_child(wrapped(reason, 34, CREAM))
 	var stats := row(16)
 	stack.add_child(stats)
-	for pair in [["TIME", clock(game.elapsed)], ["LEVEL", str(game.progress.run_level)], ["KILLS", str(game.progress.kills)], ["SIZE", str(game.progress.TIER_NAMES[game.progress.tier()])]]:
+	for pair in [["TIME", clock(game.elapsed)], ["LEVEL", str(game.progress.run_level)], ["KILLS", str(game.progress.kills)], ["BEST COMBO", str(game.best_combo)], ["SIZE", str(game.progress.TIER_NAMES[game.progress.tier()])]]:
 		var panel := PanelContainer.new()
 		panel.size_flags_horizontal = SIZE_EXPAND_FILL
 		panel.add_theme_stylebox_override("panel", box(Color("15332a"), 20, Color("3d6b56"), 2, 12))
@@ -464,7 +601,11 @@ func show_results(victory: bool, reason: String, gained: int, levels: int) -> vo
 	stack.add_child(spacer(0.5))
 	var actions := row(20)
 	stack.add_child(actions)
-	var again := button("PLAY AGAIN", func(): game.restart(), 140, 58, true)
+	if victory:
+		var stay := button("KEEP FEASTING", func(): game.keep_feasting(), 140, 52, true)
+		stay.size_flags_stretch_ratio = 1.6
+		actions.add_child(stay)
+	var again := button("PLAY AGAIN", func(): game.restart(), 140, 50 if victory else 58, not victory)
 	again.size_flags_stretch_ratio = 1.6
 	actions.add_child(again)
 	actions.add_child(button("EVOLVE", func(): show_shop(func(): show_results(victory, reason, gained, levels)), 140, 50))
