@@ -10,6 +10,7 @@ var leech = preload("res://scripts/leech.gd").new()
 var fauna = Fauna.new()
 var swarm = preload("res://scripts/swarm.gd").new()
 var bird = preload("res://scripts/bird.gd").new()
+var pickups = preload("res://scripts/pickups.gd").new()
 var abilities = preload("res://scripts/abilities.gd").new()
 var director = preload("res://scripts/director.gd").new()
 var audio = preload("res://scripts/audio.gd").new()
@@ -27,6 +28,17 @@ var invulnerable := 0.0
 var danger := 0.0
 var view_scale := 1.0
 var shake := 0.0
+# Golden mushroom rampage: huge, invulnerable, and everything is edible.
+var mega := 0.0
+var mega_size := 1.0
+var mega_kills := 0
+var combo := 0
+var best_combo := 0
+var combo_time := 0.0
+var escapes := 0
+var golds := 0
+var won := false
+var chests := 0
 # Capture: a hunter Animal or the bird holds the leech until enough taps land.
 var captor = null
 var struggle := 0.0
@@ -50,9 +62,9 @@ func _ready() -> void:
 	var canvas := CanvasLayer.new()
 	add_child(canvas)
 	canvas.add_child(ui)
-	for node in [forest, atmosphere, leech, fauna, swarm, bird, abilities, audio]: add_child(node)
+	for node in [forest, atmosphere, leech, fauna, swarm, pickups, bird, abilities, audio]: add_child(node)
 	ui.setup(self)
-	for part in [audio, forest, atmosphere, leech, fauna, swarm, bird, abilities, director]: part.setup(self)
+	for part in [audio, forest, atmosphere, leech, fauna, swarm, pickups, bird, abilities, director]: part.setup(self)
 	camera.fov = 58
 	camera.near = 0.03
 	camera.far = 70
@@ -71,6 +83,7 @@ func _ready() -> void:
 
 func start_run() -> void:
 	progress.start_run()
+	leech.recolor()
 	health = progress.max_health()
 	running = true
 	resume()
@@ -133,10 +146,12 @@ func _physics_process(dt: float) -> void:
 	elapsed += dt
 	invulnerable = maxf(0, invulnerable - dt)
 	health = minf(progress.max_health(), health + progress.mutation("regrow") * dt)
+	update_streaks(dt)
 	leech.update(dt)
 	if captor != null: update_capture(dt)
 	fauna.update(dt)
 	swarm.update(dt)
+	pickups.update(dt)
 	abilities.update(dt)
 	bird.update(dt)
 	director.update(dt)
@@ -146,7 +161,90 @@ func _physics_process(dt: float) -> void:
 	danger = 1.0 if fauna.hunting or bird.hunting() or captor != null or director.boss != null else crowd
 	place_camera(1.0 - exp(-7.0 * dt))
 	ui.update_hud(dt)
-	if progress.pending > 0 and captor == null and not dying: level_up()
+	if captor != null or dying: return
+	if chests > 0: open_chest()
+	elif progress.pending > 0: level_up()
+
+## Longer streaks burn faster, so a big combo needs nonstop hunting.
+func combo_window() -> float: return maxf(0.55, 1.5 - combo * 0.005)
+
+func update_streaks(dt: float) -> void:
+	combo_time -= dt
+	if combo_time <= 0: combo = 0
+	var before := mega
+	mega = maxf(0, mega - dt)
+	if before > 0 and mega <= 0: ui.banner("BACK TO NORMAL. RUN!")
+	var size := move_toward(mega_size, 1.75 if mega > 0.6 else 1.0, dt * 2.2)
+	if size != mega_size:
+		mega_size = size
+		leech.grow()
+	leech.skin_mesh.material_override.set_shader_parameter("gold", clampf(mega * 2.0, 0, 1) * (0.7 + 0.3 * sin(elapsed * 14.0)))
+	if mega > 0: invulnerable = maxf(invulnerable, 0.3)
+	if elapsed >= 480: feat("endless")
+
+func go_mega() -> void:
+	mega = 7.0
+	mega_kills = 0
+	health = progress.max_health()
+	ui.banner("MEGA LEECH! EAT EVERYTHING!", Color("ffd84d"))
+	audio.play("tier", -2.0, 1.25)
+	shake = 1.0
+	buzz(120)
+
+func pest_eaten(pest) -> void:
+	progress.kills += 1
+	combo += 1
+	best_combo = maxi(best_combo, combo)
+	combo_time = combo_window()
+	if combo >= 60: feat("combo")
+	if combo >= 200: feat("bigcombo")
+	if combo % 50 == 0:
+		ui.banner("%d COMBO!" % combo, Color("ff9ad0"))
+		audio.play("levelup", -7.0, 1.0 + minf(combo, 300) * 0.002)
+	if mega > 0:
+		mega_kills += 1
+		if mega_kills >= 40: feat("mega")
+	if pest.elite: pickups.drop("chest", pest.at)
+	if pest.kind == "gold":
+		golds += 1
+		progress.bonus_dna += 5
+		ui.toast("+5 DNA!")
+		audio.play("levelup", -8.0, 1.3)
+		if golds >= 4: feat("gold")
+
+## Kill streaks sweeten every drop, up to +30%.
+func combo_bonus() -> float: return 1.0 + minf(combo, 100) * 0.003
+
+func feat(key: String) -> void:
+	if not running or not progress.earn(key): return
+	var text := "FEAT: %s  +%d DNA" % [str(progress.FEATS[key].name).to_upper(), progress.FEATS[key].dna]
+	for breed in progress.BREEDS:
+		if progress.BREEDS[breed].feat == key: text += "\n%s UNLOCKED!" % str(progress.BREEDS[breed].name).to_upper()
+	ui.announce_feat(text)
+	audio.play("tier", -6.0, 1.15)
+
+func open_chest() -> void:
+	chests -= 1
+	set_paused(true)
+	var number := 3 if rng.randf() < 0.06 else (2 if rng.randf() < 0.2 else 1)
+	var cards: Array = []
+	for i in range(number):
+		var key: String = progress.treasure(rng)
+		if key == "": break
+		cards.append(progress.card(key))
+		take(key, false)
+	if cards.is_empty():
+		progress.bonus_dna += 10
+		cards.append({"icon": "dna", "name": "Pure DNA", "text": "+10 DNA", "tag": "JACKPOT", "hint": "", "style": "evolution"})
+	audio.play("tier", -4.0, 1.1)
+	ui.show_treasure(cards)
+
+func take(key: String, from_level: bool) -> void:
+	progress.mutate(key, from_level)
+	if key == "hide": heal(40)
+	if key.begins_with("evo_"):
+		feat("evolve")
+		ui.banner("%s!" % str(progress.card(key).name).to_upper(), Color("ffd84d"))
 
 func wanted_view() -> float: return 0.48 + leech.growth * 1.0
 
@@ -162,6 +260,8 @@ func level_up() -> void:
 	set_paused(true)
 	audio.play("levelup", -6.0)
 	var options: Array[String] = progress.offer(rng)
+	for key in options:
+		if key.begins_with("evo_"): audio.play("tier", -4.0)
 	if options.is_empty():
 		progress.pending = 0
 		heal(40)
@@ -169,17 +269,17 @@ func level_up() -> void:
 	else: ui.show_mutations(options)
 
 func choose_mutation(key: String) -> void:
-	progress.mutate(key)
-	if key == "hide": heal(40)
+	take(key, true)
 	invulnerable = maxf(invulnerable, 0.6)
 	if progress.pending > 0: level_up()
 	else: resume()
 
 func gain(amount: float) -> void:
-	progress.add_blood(amount)
+	progress.add_blood(amount * combo_bonus())
 	leech.grow()
 	if progress.tier() > last_tier:
 		last_tier = progress.tier()
+		if last_tier == 5: feat("apex")
 		heal(progress.max_health() * 0.35)
 		ui.banner("%s! NOW ON THE MENU: %s" % [progress.TIER_NAMES[last_tier], fauna.Species.MENU[last_tier]])
 		audio.play("tier", -4.0)
@@ -193,7 +293,7 @@ func lunge_damage() -> float: return (9.0 + progress.tier() * 9.0) * progress.da
 func hurt(amount: float, source: String) -> void:
 	if not running or invulnerable > 0 or dying or captor != null or amount <= 0: return
 	invulnerable = 0.16
-	health -= amount
+	health -= amount * (1.0 + elapsed / 260.0 + maxf(0, elapsed - 300) / 90.0)
 	ui.hit_flash = minf(1.0, ui.hit_flash + 0.45)
 	shake = maxf(shake, 0.4)
 	audio.play("hurt", -9.0)
@@ -202,11 +302,24 @@ func hurt(amount: float, source: String) -> void:
 
 func fauna_drained(animal) -> void:
 	if captor == animal: escape(0.0)
-	swarm.burst(animal.body.global_position, float(animal.spec.blood) * 0.35, clampi(int(float(animal.spec.blood) / 12.0), 3, 24))
+	swarm.burst(animal.body.global_position, minf(animal.capacity, 3000) * 0.35, clampi(int(animal.capacity / 12.0), 3, 24))
 	swarm.splash(animal.body.global_position + Vector3.UP * 0.2)
 	audio.play("chomp", -4.0, 0.6)
 	shake = 0.6
-	if animal.spec.has("boss"): finish(true, "Old Mudjaw is a handbag now. The swamp belongs to you.")
+	if animal.kind in ["tourist", "guide"]: feat("human")
+	elif animal.kind in ["frog", "king"]: feat(animal.kind)
+	if not animal.spec.has("boss"): return
+	pickups.drop("chest", animal.body.global_position)
+	if animal.spec.has("final") and not won:
+		won = true
+		progress.wins += 1
+		progress.bonus_dna += 100
+		feat("win")
+		finish(true, "Old Mudjaw is a handbag now. The swamp belongs to you.")
+	else:
+		progress.bonus_dna += 25
+		ui.banner("%s IS DRAINED! +25 DNA" % animal.spec.name, Color("a8ff7a"))
+		audio.play("tier", -3.0)
 
 # --- Being swallowed ---------------------------------------------------------
 func captor_name() -> String: return "HORNBILL" if captor == bird else str(captor.spec.name)
@@ -242,6 +355,8 @@ func escape(damage: float = 12.0) -> void:
 	leech.launch((away.normalized() if away.length() > 0.05 else Vector3.BACK) * (1.8 + leech.growth), Vector3.UP * 1.6)
 	leech.cooldown = 0
 	invulnerable = 1.4
+	escapes += 1
+	if escapes >= 3: feat("escapes")
 	health = maxf(1.0, health - damage)
 	ui.banner("SPAT OUT!", Color("a8ff7a"))
 	audio.play("lunge", -5.0, 0.8)
@@ -330,6 +445,14 @@ func update_death(dt: float) -> void:
 	camera.position = camera.position.lerp(focus + Vector3(0, 0.95, 1.12) * view_scale * close, 1.0 - exp(-3.0 * dt))
 	if death_time >= death_length: finish(false, death_reason)
 
+## Victory is a choice: go home rich, or stay for bigger bosses.
+func keep_feasting() -> void:
+	running = true
+	invulnerable = 2.0
+	health = progress.max_health()
+	resume()
+	ui.banner("ENDLESS HUNGER. HOW LONG CAN YOU LAST?", Color("ff9ad0"))
+
 func finish(victory: bool, reason: String) -> void:
 	if not running: return
 	running = false
@@ -338,8 +461,6 @@ func finish(victory: bool, reason: String) -> void:
 	set_paused(true)
 	var before_dna: int = progress.dna - progress.banked_dna
 	var before_level: int = progress.level
-	if victory:
-		progress.wins += 1
-		audio.play("tier", -3.0)
-	progress.bank(elapsed, 100 if victory else 0)
+	if victory: audio.play("tier", -3.0)
+	progress.bank(elapsed)
 	ui.show_results(victory, reason, progress.dna - before_dna, progress.level - before_level)

@@ -34,6 +34,12 @@ func _draw() -> void:
 	var green := Color("9be04a")
 	var sky := Color("8fe3ff")
 	match kind:
+		"leech":
+			draw_arc(Vector2(50, 66), 34, PI * 1.02, PI * 1.98, 32, tint, 26, true)
+			for x in [17, 83]: blob(Vector2(x, 66), 15, tint.lightened(0.25))
+			for x in [76, 90]:
+				blob(Vector2(x, 52), 8, Color.WHITE)
+				blob(Vector2(x + 1, 53), 4, Color("142028"))
 		"spit":
 			drop(Vector2(34, 66), 20, red)
 			drop(Vector2(68, 42), 13, red)

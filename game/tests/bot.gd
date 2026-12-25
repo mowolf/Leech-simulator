@@ -10,6 +10,8 @@ var report := 0.0
 var worst := 0
 var god := false
 var skill := 1.0
+var endless := false
+var log_text := ""
 var tiers := {}
 var shots := ""
 var every := 20
@@ -32,10 +34,16 @@ func begin(world: Node3D) -> void:
 			"--shots": shots = pair[1]
 			"--every": every = int(pair[1])
 			"--frames": last_frame = int(pair[1])
+			"--endless": endless = true
+			"--breed": game.progress.breed = pair[1]
 			"--god": god = true
 			"--skill": skill = float(pair[1])
 			"--meta": for key in game.progress.META: game.progress.upgrades[key] = mini(int(pair[1]), game.progress.META[key].max)
 	game.progress.dna = 135
+	if show == "breeds" or show == "feats":
+		game.progress.feats = {"frog": true, "king": true, "combo": true}
+		game.ui.call("show_" + show)
+		return
 	if show in ["title", "shop"]:
 		if show == "title": game.ui.show_title()
 		else: game.ui.show_shop(game.ui.show_title)
@@ -51,6 +59,12 @@ func begin(world: Node3D) -> void:
 		game.progress.pending = 1
 		game.progress.run_level = 2
 		game.level_up()
+	if show == "treasure":
+		game.progress.mutations = {"spit": 5, "magnet": 1, "whip": 2}
+		game.open_chest()
+	if show == "mega":
+		show = "play"
+		game.go_mega()
 	if show == "results": game.finish(false, "Swallowed whole by a bullfrog.")
 
 ## Screenshots at the real window size: --shots=/some/dir --every=20 --frames=60
@@ -66,8 +80,14 @@ func _process(_dt: float) -> void:
 
 func _physics_process(dt: float) -> void:
 	if show != "" and show != "play": return
+	if not game.running and game.won and endless:
+		log_text += " won@%d" % game.elapsed
+		endless = false
+		game.keep_feasting()
+		return
 	if not game.running:
-		print("END tick_ms=%.2f worst_us=%d " % [tick_total / maxi(ticks, 1), worst], "t=%.0f tier=%d lv=%d kills=%d blood=%d dna=%d tiers=%s reason=%s" % [game.elapsed, game.progress.tier(), game.progress.run_level, game.progress.kills, game.progress.run_blood, game.progress.run_dna(game.elapsed), tiers, game.death_reason])
+		log_text += " evo=%s golds=%d combo=%d feats=%s" % [game.progress.mutations.keys().filter(func(key): return key.begins_with("evo_")), game.golds, game.best_combo, game.progress.feats.keys()]
+		print("END tick_ms=%.2f worst_us=%d " % [tick_total / maxi(ticks, 1), worst], "t=%.0f tier=%d lv=%d kills=%d blood=%d dna=%d tiers=%s reason=%s%s" % [game.elapsed, game.progress.tier(), game.progress.run_level, game.progress.kills, game.progress.run_blood, game.progress.run_dna(game.elapsed), tiers, game.death_reason, log_text])
 		get_tree().quit()
 		return
 	if game.elapsed >= until:
@@ -79,6 +99,10 @@ func _physics_process(dt: float) -> void:
 	tick_total += tick
 	ticks += 1
 	worst = maxi(worst, int(tick * 1000)) if game.elapsed > 5 else 0
+	if game.ui.screen == "treasure":
+		log_text += " chest@%d" % game.elapsed
+		game.resume()
+		return
 	if game.ui.screen == "mutations":
 		var options: Array = game.ui.overlay.find_children("*", "Button", true, false)
 		options[randi() % options.size()].pressed.emit()
@@ -115,6 +139,9 @@ func steer() -> void:
 		elif game.fauna.can_feed(animal) and float(animal.spec.blood) / distance > best:
 			best = float(animal.spec.blood) / distance
 			want = want * 0.3 + gap / distance * 4.0
+	for item in game.pickups.items:
+		var gap: Vector3 = item[1].global_position - at
+		if gap.length() < 5: want += gap.normalized() * 3.0
 	for item in game.swarm.drops:
 		var gap: Vector3 = item[0] - at
 		if gap.length() < 1.6: want += gap / (gap.length_squared() + 0.05) * 0.25
